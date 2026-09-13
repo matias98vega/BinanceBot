@@ -55,5 +55,7 @@ Consultá sin duplicar su contenido:
 - `docs/BACKLOG.md`
 - `docs/VERSIONING_POLICY.md`
 - `docs/CHANGELOG.md`
+- `docs/OPERATIONS_RUNBOOK.md`
+- `docs/OPERATIONS_STATUS.md`
 
 No copies en este archivo arquitectura, roadmap, historial de incidentes ni conteos fijos de tests.
