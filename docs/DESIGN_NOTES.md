@@ -282,7 +282,9 @@ Este documento registra decisiones de diseno importantes. Su objetivo es preserv
 
 **Desventajas:** no reemplaza una reconciliacion completa contra exchange.
 
-**Mejoras futuras:** integrarlo con Telegram y systemd health alerts.
+**Notificaciones:** el healthcheck permanece local por defecto. Telegram requiere
+`--notify` explícito; `preflight_check.py` conserva la responsabilidad de resumir
+y notificar su propio resultado.
 
 ## Logs y Observabilidad
 

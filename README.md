@@ -131,9 +131,13 @@ python trading/audit_ml_dataset.py --explain
 python trading/analyze_capital_accounting.py --explain
 python trading/audit_data_quality.py
 python trading/validate_observability.py
-python trading/healthcheck.py
+.venv/bin/python trading/healthcheck.py
 python trading/analytics.py --export
 ```
+
+El healthcheck es local y no envía notificaciones por defecto. Para solicitar
+explícitamente una alerta de Telegram cuando el resultado sea `WARNING` o
+`ERROR`, usar `--notify`.
 
 Diagnostico de cuenta Binance de solo lectura:
 

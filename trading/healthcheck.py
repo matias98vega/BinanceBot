@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Healthcheck local de observabilidad y estado operativo."""
+import argparse
 import json
 import os
 import time
-from collections import defaultdict
 from config_loader import load_config
+import health_alignment
 from telegram_alerts import send_telegram_alert
 
 
@@ -100,7 +101,7 @@ def _analytics_open_trades(records):
     return [r for r in merged.values() if r.get('status') == 'OPEN']
 
 
-def main():
+def main(notify=False):
     state_exists = os.path.exists(STATE_FILE)
     state, state_error = _load_json(STATE_FILE) if state_exists else (None, 'missing')
     state_valid = state_exists and state_error is None
@@ -109,10 +110,14 @@ def main():
     analytics_records = _read_jsonl(TRADE_ANALYTICS)
     analytics_open = _analytics_open_trades(analytics_records)
     recovered_open = [t for t in analytics_open if t.get('recovered_existing_position') is True]
-    state_ids = {p.get('id') for p in positions if p.get('id')}
-    analytics_ids = {t.get('trade_id') for t in analytics_open if t.get('trade_id')}
-    missing_in_analytics = sorted(state_ids - analytics_ids)
-    missing_in_state = sorted(analytics_ids - state_ids)
+    alignment = health_alignment.classify_trade_state_alignment(
+        analytics_open,
+        positions,
+        state.get('spot_position_reconciliations') if isinstance(state, dict) else None,
+    )
+    missing_in_analytics = sorted(alignment['state_missing_in_analytics'])
+    missing_in_state = sorted(alignment['analytics_missing_in_state'])
+    reconciled_historical_open = sorted(alignment['terminal_spot_reconciled'])
     lock = _lock_info(LOCK_FILE)
 
     warnings = []
@@ -160,6 +165,7 @@ def main():
     print('Analytics:')
     print(f'- OPEN trades in trade_analytics.jsonl: {len(analytics_open)}')
     print(f'- recovered OPEN trades: {len(recovered_open)}')
+    print(f'- terminal Spot reconciliations for historical OPEN trades: {len(reconciled_historical_open)}')
     print('')
     print('Alignment:')
     print(f'- state positions missing in analytics: {len(missing_in_analytics)}')
@@ -186,14 +192,22 @@ def main():
     print('Final status:')
     print(final_status)
 
-    if final_status in {'WARNING', 'ERROR'}:
+    if notify and final_status in {'WARNING', 'ERROR'}:
         parts = []
         if warnings:
             parts.append('Warnings: ' + '; '.join(warnings))
         if errors:
             parts.append('Errors: ' + '; '.join(errors))
         send_telegram_alert(final_status, f'Healthcheck {final_status}', '\n'.join(parts) or final_status)
+    return final_status
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description='Local observability healthcheck')
+    parser.add_argument(
+        '--notify',
+        action='store_true',
+        help='Send a Telegram alert when the result is WARNING or ERROR',
+    )
+    args = parser.parse_args()
+    main(notify=args.notify)
