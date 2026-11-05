@@ -36,6 +36,7 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual({'v1', 'v2'}, set(first['cohorts']))
         for name, cohort in first['cohorts'].items():
             self.assertEqual('EVALUATED_EXPLORATORY', cohort['status'])
+            self.assertEqual('MEETS_SAMPLE_FLOOR', cohort['sample_policy']['status'])
             self.assertEqual(150, cohort['eligible_rows'])
             self.assertEqual({name}, set(cohort['train']['versions']))
             self.assertEqual({name}, set(cohort['validation']['versions']))
@@ -49,6 +50,29 @@ class BaselineTests(unittest.TestCase):
             self.assertIn('majority_test_metrics', cohort)
             self.assertIn('difference_vs_majority_ci95', cohort)
         self.assertEqual('NO_CROSS_VERSION_WINNER_CLAIM', first['comparison_policy'])
+
+    def test_sample_floor_counts_groups_and_classes_independently(self):
+        rows = [row(i, i % 2, hour=2 * (i // 2)) for i in range(150)]
+        groups, _ = sb.dependency_groups(rows)
+        cohort = sb.version_aware_evaluation(groups)['cohorts']['v1']
+        self.assertEqual('EVALUATED_EXPLORATORY', cohort['status'])
+        self.assertEqual('BELOW_SAMPLE_FLOOR', cohort['sample_policy']['status'])
+        self.assertEqual(['LOW_VALIDATION_GROUPS', 'LOW_TEST_GROUPS'],
+                         cohort['sample_policy']['reasons'])
+
+        rows = [row(i, i % 2, hour=i * 2) for i in range(90)]
+        groups, _ = sb.dependency_groups(rows)
+        cohort = sb.version_aware_evaluation(groups, (40, 15, 15))['cohorts']['v1']
+        self.assertEqual('EVALUATED_EXPLORATORY', cohort['status'])
+        self.assertEqual('BELOW_SAMPLE_FLOOR', cohort['sample_policy']['status'])
+        self.assertIn('LOW_VALIDATION_TRADES', cohort['sample_policy']['reasons'])
+        self.assertIn('LOW_VALIDATION_CLASS_COUNT', cohort['sample_policy']['reasons'])
+
+    def test_sample_floor_is_not_assessed_without_evaluable_split(self):
+        groups, _ = sb.dependency_groups([row(i, i % 2) for i in range(20)])
+        cohort = sb.version_aware_evaluation(groups)['cohorts']['v1']
+        self.assertEqual('NOT_ASSESSED', cohort['sample_policy']['status'])
+        self.assertEqual(['INSUFFICIENT_SAMPLE'], cohort['sample_policy']['reasons'])
 
     def test_version_aware_fingerprint_changes_with_result_inputs(self):
         groups = self._version_groups()

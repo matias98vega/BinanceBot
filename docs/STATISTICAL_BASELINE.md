@@ -26,6 +26,17 @@ split inviable, cruce de grupos o una clase ausente producen un estado explícit
 sin métricas de selección. El bootstrap del test remuestrea grupos, no trades
 individuales. Las ventanas de distintas versiones no son pareadas ni
 comparables causalmente: `NO_CROSS_VERSION_WINNER_CLAIM`.
+
+El piso de muestra por cohorte es fijo e independiente de los mínimos ajustables
+del CLI: train/validation/test requieren respectivamente 60/25/25 trades,
+30/20/20 grupos de dependencia distintos y por lo menos 10 victorias y
+10 derrotas en cada partición. `sample_policy` informa `MEETS_SAMPLE_FLOOR`,
+`BELOW_SAMPLE_FLOOR` con razones por partición, o `NOT_ASSESSED` si el split no
+se pudo evaluar. Este piso es una condición mínima de lectura del informe,
+no una prueba de significancia, estabilidad, mejora económica, aptitud para
+shadow ni autorización de cambios live. Reducir `--min-*` puede habilitar un
+cálculo exploratorio, pero no relaja este piso.
+
 El campo global `ready_for_xgboost_experiment` conserva su semántica anterior;
 no certifica las cohortes individuales ni habilita shadow o trading live.
 El informe por versión tiene un `fingerprint` propio que incorpora la evidencia
@@ -41,6 +52,9 @@ el grupo mixto; las demás cohortes son demasiado pequeñas. El baseline global
 mantiene `stable_out_of_sample_signal=false`. Estas cifras son una observación
 del dataset en esa fecha, no un criterio de activación live ni una promesa de
 que la muestra futura mantenga la misma composición.
+Con el piso de muestra fijado después de esa observación, ni v1.5 ni v1.7
+alcanzan 20 grupos distintos en test; v1.7 tampoco los alcanza en
+validation. Sus métricas permanecen exploratorias.
 
 ```bash
 .venv/bin/python trading/run_statistical_baseline.py --json

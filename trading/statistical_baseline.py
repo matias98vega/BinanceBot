@@ -14,6 +14,11 @@ from sklearn.pipeline import Pipeline
 from sklearn.metrics import *
 import ml_dataset_audit,version_history
 SCHEMA_VERSION=1
+COHORT_SAMPLE_POLICY={
+ 'minimum_trades':{'train':60,'validation':25,'test':25},
+ 'minimum_dependency_groups':{'train':30,'validation':20,'test':20},
+ 'minimum_wins_and_losses':{'train':10,'validation':10,'test':10},
+}
 NUM=('atr','rsi','score','btc_change_1h','btc_change_4h','volatility','atr_pct','macd_hist','distance_to_ema20_pct','distance_to_ema50_pct','volume_ratio','btc_correlation','hour_utc','weekday','capital_notional')
 CAT=('side','regime','symbol','bot_version','strategy_version','wallet')
 FORBIDDEN=('trade_id','pnl_usdt','pnl_pct','return_on_capital','exit_reason','duration_seconds','close_price','tp_close','sl_close')
@@ -170,9 +175,11 @@ def version_aware_evaluation(groups, minimums=(60,25,25), seed=42, source_finger
          'fingerprint':_fp({'method':'version-aware-rule-baseline-v1',
                             'source_fingerprint':source_fingerprint,
                             'evidence':evidence,'minimums':minimums,
-                            'seed':seed,'rules':names}),
+                            'seed':seed,'rules':names,
+                            'sample_policy':COHORT_SAMPLE_POLICY}),
          'comparison_policy':'NO_CROSS_VERSION_WINNER_CLAIM',
          'minimums':dict(zip(('train','validation','test'),minimums)),
+         'sample_policy':COHORT_SAMPLE_POLICY,
          'mixed_version_groups':{'count':len(mixed),'rows':sum(map(len,mixed))},
          'cohorts':{}}
  for version in sorted(counts):
@@ -215,6 +222,20 @@ def version_aware_evaluation(groups, minimums=(60,25,25), seed=42, source_finger
                 majority_test_metrics=metrics(yt,majority_test),
                 difference_vs_majority_ci95=ci['difference_vs_majority'],
                 test_group_count=len(group_sets[2]))
+ for cohort in report['cohorts'].values():
+  if cohort['status']!='EVALUATED_EXPLORATORY':
+   cohort['sample_policy']={'status':'NOT_ASSESSED','reasons':[cohort['status']]}
+   continue
+  reasons=[]
+  for part in ('train','validation','test'):
+   observed=cohort[part]
+   for key,minimum_key in (('trades','minimum_trades'),('groups','minimum_dependency_groups')):
+    if observed[key]<COHORT_SAMPLE_POLICY[minimum_key][part]:
+     reasons.append('LOW_'+part.upper()+'_'+key.upper())
+   if min(observed['wins'],observed['losses'])<COHORT_SAMPLE_POLICY['minimum_wins_and_losses'][part]:
+    reasons.append('LOW_'+part.upper()+'_CLASS_COUNT')
+  cohort['sample_policy']={'status':'BELOW_SAMPLE_FLOOR' if reasons else 'MEETS_SAMPLE_FLOOR',
+                           'reasons':reasons}
  return report
 
 def run_baseline(version=None,side=None,regime=None,date_from=None,date_to=None,manifest=None,audit_output=None,seed=42,min_train=60,min_validation=25,min_test=25,walk=False):

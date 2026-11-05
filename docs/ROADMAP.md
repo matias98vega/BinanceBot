@@ -85,7 +85,7 @@ El dual-reader shadow compara las salidas exactas de los consumidores principale
 | Manifiesto trusted/partial/excluded | COMPLETADO | manifiesto reproducible por `trade_id`, sólo escrito con `--output`/`--manifest` | Consumir únicamente TRUSTED en el baseline | Auditoría formal | Alta |
 | Baseline reproducible del scoring actual | COMPLETADO | `statistical_baseline.py`; snapshot 2026-11-05: 867 cierres TRUSTED y 255 grupos | Mantener reproducibilidad y no reinterpretar test como autorización live | Dataset trusted | Alta |
 | Intervalos de confianza | PARCIAL | diagnóstico SHORT incluye bootstrap CI | Generalizar por versión, lado y régimen | Muestras válidas | Alta |
-| Mínimos de muestra | PARCIAL | Insights y SHORT usan umbrales | Política común por reporte y decisión | Baseline | Alta |
+| Mínimos de muestra | PARCIAL | baseline por versión informa piso fijo de trades, grupos y clases; Insights y SHORT tienen umbrales propios | Unificar criterios de lectura en los demás reportes y fijar por separado los de decisión shadow | Baseline | Alta |
 | Comparación robusta entre versiones | PARCIAL | reporte temporal por versión aditivo y offline; sólo v1.5/v1.7 tienen split exploratorio en el snapshot 2026-11-05 | Revisar criterios de muestra y mix; las ventanas no permiten declarar una versión ganadora ni inferir causalidad | Manifiesto y baseline | Alta |
 | Detección de drift | PENDIENTE | no existe monitor estadístico formal | Drift de features, labels, símbolos y performance | Dataset versionado | Media |
 | Feature schema pre-entry v2 | COMPLETADO | registro canónico, captura local y auditor semántico | Acumular al menos 150 cierres nuevos sin backfill | Feature Store | Alta |
@@ -184,7 +184,7 @@ Cumplir estos criterios no autoriza cambios live: sólo habilita evaluación off
 
 ## Próximas cinco tareas priorizadas
 
-1. Revisar independientemente la evaluación temporal por versión y fijar política mínima por cohorte; no comparar ventanas históricas como experimento pareado.
+1. Evaluar estabilidad temporal por cohorte y dependencia antes de interpretar las métricas exploratorias; ninguna cohorte actual alcanza el piso de grupos en test.
 2. Actualizar Changelog y README frente a la release v1.7 en una tarea documental separada.
 3. Ampliar tapes sanitizados y escenarios ciclo→persistencia→Telegram sin operaciones.
 4. Observar el gate pre-entry en AUDIT_ONLY y preparar decisión separada de ENFORCE.
