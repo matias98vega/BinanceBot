@@ -4,15 +4,15 @@
 - COMPLETED: `partial-quantity-integrity-v1` uses Decimal and confirmed `executedQty`; historical events remain immutable.
 
 
-Estado conductual: partial-quantity-integrity-v1 desplegado; el gate permanece AUDIT_ONLY.
+Estado conductual: runtime v1.7 desplegado; el gate pre-entry permanece AUDIT_ONLY.
 
-> Última revisión: 2026-07-21
+> Revisión de estado: 2026-11-05 (las matrices históricas conservan su contexto original)
 >
-> Commit de referencia: `3134e76`
+> Commit productivo observado: `143bb1c`
 >
-> Versión runtime: `v1.4-spot-market-status-guard`
+> Versión runtime: `v1.7-partial-spot-quantity-safety`
 >
-> Estado general: motor live desplegado y observable; contabilidad confiable desde el bootstrap; fase actual centrada en confiabilidad y preparación estadística, sin ML conectado al trading.
+> Estado general: motor live desplegado y observable; contabilidad confiable desde el bootstrap; evaluación estadística offline en curso, sin ML conectado al trading.
 
 Este documento es la hoja de ruta canónica. No autoriza cambios de estrategia ni operaciones reales. Todo cambio live requiere una tarea separada, pruebas, revisión de riesgo y aprobación explícita.
 
@@ -47,7 +47,7 @@ Este documento es la hoja de ruta canónica. No autoriza cambios de estrategia n
 
 | Ítem | Estado | Evidencia | Pendiente real | Dependencia | Prioridad |
 |---|---|---|---|---|---|
-| Sincronizar Roadmap, Changelog y README | COMPLETADO | revisión documental sobre `3134e76` | Mantenerlos por capability update | Ninguna | Alta |
+| Sincronizar Roadmap, Changelog y README | PARCIAL | Roadmap actualizado sobre el estado v1.7 observado el 2026-11-05 | Revisar Changelog y README por separado; no inventar hitos productivos | Historial Git y registry de capacidades | Alta |
 | Inventario de recovered, partials y gaps | PARCIAL | auditor y `VERSION_HISTORY.md` ya los clasifican | Manifiesto único con impacto y política por registro | Auditor actual | Alta |
 | Taxonomía Neutral/Sideways | PENDIENTE | analytics conserva ambos buckets; runtime usa principalmente Neutral | Consolidar Sideways visualmente dentro de Neutral sin reescribir históricos | Contrato de presentación | Media |
 | Documentar capacidad operativa vs target | COMPLETADO | `bot_state.py`, Telegram Diagnóstico, auditor | Mantener contrato en consumidores futuros | Ninguna | Alta |
@@ -83,13 +83,13 @@ El dual-reader shadow compara las salidas exactas de los consumidores principale
 |---|---|---|---|---|---|
 | Auditoría formal del dataset | COMPLETADO | `audit_ml_dataset.py`, schema 1: 198 TRUSTED, 35 PARTIAL, 2 EXCLUDED | Repetir por snapshot/capability epoch | Criterios de dataset listo | Alta |
 | Manifiesto trusted/partial/excluded | COMPLETADO | manifiesto reproducible por `trade_id`, sólo escrito con `--output`/`--manifest` | Consumir únicamente TRUSTED en el baseline | Auditoría formal | Alta |
-| Baseline reproducible del scoring actual | COMPLETADO | auditoría: `dataset_ready_for_baseline=true`, 198 cierres TRUSTED | Definir target, periodo, métricas y evaluación temporal agrupada | Dataset trusted | Alta |
+| Baseline reproducible del scoring actual | COMPLETADO | `statistical_baseline.py`; snapshot 2026-11-05: 867 cierres TRUSTED y 255 grupos | Mantener reproducibilidad y no reinterpretar test como autorización live | Dataset trusted | Alta |
 | Intervalos de confianza | PARCIAL | diagnóstico SHORT incluye bootstrap CI | Generalizar por versión, lado y régimen | Muestras válidas | Alta |
 | Mínimos de muestra | PARCIAL | Insights y SHORT usan umbrales | Política común por reporte y decisión | Baseline | Alta |
-| Comparación robusta entre versiones | PARCIAL | métricas y diagnóstico por versión ya existen | Comparación pareada/temporal, intervalos y control de mix | Manifiesto y baseline | Alta |
+| Comparación robusta entre versiones | PARCIAL | reporte temporal por versión aditivo y offline; sólo v1.5/v1.7 tienen split exploratorio en el snapshot 2026-11-05 | Revisar criterios de muestra y mix; las ventanas no permiten declarar una versión ganadora ni inferir causalidad | Manifiesto y baseline | Alta |
 | Detección de drift | PENDIENTE | no existe monitor estadístico formal | Drift de features, labels, símbolos y performance | Dataset versionado | Media |
 | Feature schema pre-entry v2 | COMPLETADO | registro canónico, captura local y auditor semántico | Acumular al menos 150 cierres nuevos sin backfill | Feature Store | Alta |
-| Walk-forward básico sin ML | PENDIENTE | SHORT sólo informa muestra insuficiente | Framework temporal general contra baseline | Baseline reproducible | Alta |
+| Walk-forward básico sin ML | PARCIAL | baseline global produjo 51 pliegues en el snapshot 2026-11-05 | Evaluar estabilidad por cohorte y dependencia; señal global estable aún no demostrada | Baseline reproducible | Alta |
 
 ## Fase ML offline
 
@@ -184,11 +184,11 @@ Cumplir estos criterios no autoriza cambios live: sólo habilita evaluación off
 
 ## Próximas cinco tareas priorizadas
 
-1. Baseline estadístico reproducible sobre los 198 cierres `TRUSTED`.
-2. Evaluación temporal agrupada y version-aware para resolver dependencia/version mixing.
+1. Revisar independientemente la evaluación temporal por versión y fijar política mínima por cohorte; no comparar ventanas históricas como experimento pareado.
+2. Actualizar Changelog y README frente a la release v1.7 en una tarea documental separada.
 3. Ampliar tapes sanitizados y escenarios ciclo→persistencia→Telegram sin operaciones.
 4. Observar el gate pre-entry en AUDIT_ONLY y preparar decisión separada de ENFORCE.
-5. Política persistida de gaps/downtime y separación Timeline operativo/debug.
+5. Preparar playbooks manuales idempotentes para recovery, sin ejecutar acciones live.
 
 ## Documentos relacionados
 

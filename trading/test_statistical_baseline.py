@@ -21,6 +21,114 @@ def row(i, win=None, version='v1', side='LONG', regime='bull', hour=None):
 
 
 class BaselineTests(unittest.TestCase):
+    @staticmethod
+    def _version_groups(size=150):
+        rows = [row(i, i % 2, version='v1', hour=i * 2) for i in range(size)]
+        rows += [row(200 + i, i % 2, version='v2', hour=400 + i * 2)
+                 for i in range(size)]
+        return sb.dependency_groups(rows)[0]
+
+    def test_version_aware_temporal_evaluation_is_separate_and_reproducible(self):
+        groups = self._version_groups()
+        first = sb.version_aware_evaluation(groups, (60, 25, 25), seed=42)
+        second = sb.version_aware_evaluation(groups, (60, 25, 25), seed=42)
+        self.assertEqual(first, second)
+        self.assertEqual({'v1', 'v2'}, set(first['cohorts']))
+        for name, cohort in first['cohorts'].items():
+            self.assertEqual('EVALUATED_EXPLORATORY', cohort['status'])
+            self.assertEqual(150, cohort['eligible_rows'])
+            self.assertEqual({name}, set(cohort['train']['versions']))
+            self.assertEqual({name}, set(cohort['validation']['versions']))
+            self.assertEqual({name}, set(cohort['test']['versions']))
+            self.assertLess(cohort['train']['end'], cohort['validation']['start'])
+            self.assertLess(cohort['validation']['end'], cohort['test']['start'])
+            self.assertIn('majority', cohort['rules'])
+            self.assertTrue(all(set(rule) == {'validation'}
+                                for rule in cohort['rules'].values()))
+            self.assertIn('selected_test_metrics', cohort)
+            self.assertIn('majority_test_metrics', cohort)
+            self.assertIn('difference_vs_majority_ci95', cohort)
+        self.assertEqual('NO_CROSS_VERSION_WINNER_CLAIM', first['comparison_policy'])
+
+    def test_version_aware_fingerprint_changes_with_result_inputs(self):
+        groups = self._version_groups()
+        baseline = sb.version_aware_evaluation(groups, (60, 25, 25), seed=42)
+        repeated = sb.version_aware_evaluation(groups, (60, 25, 25), seed=42)
+        stricter = sb.version_aware_evaluation(groups, (60, 25, 60), seed=42)
+        different_seed = sb.version_aware_evaluation(groups, (60, 25, 25), seed=43)
+        self.assertEqual(baseline['fingerprint'], repeated['fingerprint'])
+        self.assertNotEqual(baseline['fingerprint'], stricter['fingerprint'])
+        self.assertNotEqual(baseline['fingerprint'], different_seed['fingerprint'])
+        sourced = sb.version_aware_evaluation(
+            groups, (60, 25, 25), seed=42, source_fingerprint='source-a',
+        )
+        self.assertNotEqual(baseline['fingerprint'], sourced['fingerprint'])
+        self.assertEqual('EVALUATED_EXPLORATORY', baseline['cohorts']['v1']['status'])
+        self.assertEqual('TEMPORAL_SPLIT_UNVIABLE', stricter['cohorts']['v1']['status'])
+
+        changed = self._version_groups()
+        changed[0][0]['labels']['binary_win'] = 1
+        changed_result = sb.version_aware_evaluation(changed, (60, 25, 25), seed=42)
+        self.assertNotEqual(baseline['fingerprint'], changed_result['fingerprint'])
+
+    def test_version_aware_excludes_mixed_groups_without_losing_counts(self):
+        groups = self._version_groups()
+        mixed, _ = sb.dependency_groups([
+            row(900, 1, version='v1', hour=700),
+            row(901, 0, version='v2', hour=700),
+        ])
+        result = sb.version_aware_evaluation(groups + mixed, (60, 25, 25))
+        self.assertEqual(1, result['mixed_version_groups']['count'])
+        self.assertEqual(2, result['mixed_version_groups']['rows'])
+        self.assertEqual(1, result['cohorts']['v1']['excluded_mixed_group_rows'])
+        self.assertEqual(1, result['cohorts']['v2']['excluded_mixed_group_rows'])
+        self.assertEqual(150, result['cohorts']['v1']['eligible_rows'])
+
+    def test_version_aware_insufficient_sample_and_class_gap_fail_closed(self):
+        groups, _ = sb.dependency_groups([
+            row(i, i % 2, version='small', hour=i * 2) for i in range(20)
+        ])
+        result = sb.version_aware_evaluation(groups, (60, 25, 25))
+        self.assertEqual('INSUFFICIENT_SAMPLE', result['cohorts']['small']['status'])
+        self.assertNotIn('rules', result['cohorts']['small'])
+
+        groups, _ = sb.dependency_groups([
+            row(i, 1, version='one_class', hour=i * 2) for i in range(150)
+        ])
+        result = sb.version_aware_evaluation(groups, (60, 25, 25))
+        self.assertEqual('CLASS_GAP', result['cohorts']['one_class']['status'])
+        self.assertNotIn('rules', result['cohorts']['one_class'])
+
+    def test_version_aware_requires_independent_groups_per_partition(self):
+        hours = [0] * 60 + [2] * 30 + [4] * 30 + [6] * 30
+        groups, _ = sb.dependency_groups([
+            row(i, i % 2, version='v1', hour=hour) for i, hour in enumerate(hours)
+        ])
+        result = sb.version_aware_evaluation(groups, (60, 25, 25))
+        cohort = result['cohorts']['v1']
+        self.assertEqual('INSUFFICIENT_INDEPENDENT_GROUPS', cohort['status'])
+        self.assertNotIn('rules', cohort)
+
+    def test_version_aware_unknown_version_is_not_silently_promoted(self):
+        items = [row(0, 1, version=None, hour=0),
+                 row(1, 0, version='  ', hour=2)]
+        groups, _ = sb.dependency_groups(items)
+        result = sb.version_aware_evaluation(groups, (60, 25, 25))
+        self.assertEqual('UNKNOWN_VERSION', result['cohorts']['UNKNOWN_VERSION']['status'])
+        self.assertEqual(2, result['cohorts']['UNKNOWN_VERSION']['total_rows'])
+
+    def test_run_baseline_exposes_version_report_even_when_global_split_blocks(self):
+        rows = [row(i, i % 2, version='v1', hour=i * 2) for i in range(10)]
+        with mock.patch.object(sb, 'load_trusted', return_value=(rows, {}, set())):
+            result = sb.run_baseline()
+            stricter = sb.run_baseline(min_test=60)
+        self.assertFalse(result['ready_for_xgboost_experiment'])
+        self.assertEqual('INSUFFICIENT_SAMPLE',
+                         result['version_aware_evaluation']['cohorts']['v1']['status'])
+        self.assertEqual(result['fingerprint'], stricter['fingerprint'])
+        self.assertNotEqual(result['version_aware_evaluation']['fingerprint'],
+                            stricter['version_aware_evaluation']['fingerprint'])
+
     def test_trusted_closed_only(self):
         rows = [row(0, 1), row(1, 0), row(2, None)]
         rows[1]['classification'] = 'PARTIAL'
@@ -106,7 +214,8 @@ class BaselineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             sample = {'fingerprint':'x'}
             sb.write_artifacts(sample, d)
-            self.assertEqual(12, len(os.listdir(d)))
+            self.assertEqual(13, len(os.listdir(d)))
+            self.assertTrue(os.path.isfile(os.path.join(d, 'version_aware_evaluation.json')))
 
 
 if __name__ == '__main__':

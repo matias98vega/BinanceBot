@@ -134,15 +134,99 @@ def walk_forward_eval(gs,num,cat,min_train=60,min_test=15):
   folds.append({'fold':len(folds)+1,'train':profile(tr),'test':profile(te),'best_by_validation':best,'metrics':{k:x['test'] for k,x in models.items()},'economic':{k:x['economic_test']['0.5'] for k,x in models.items()}});cursor=end
  return {'scheme':'expanding past, consecutive future dependency groups','folds':folds,'flags':[] if folds else ['WALK_FORWARD_INSUFFICIENT_SAMPLE']}
 
+def version_aware_evaluation(groups, minimums=(60,25,25), seed=42, source_fingerprint=None):
+ """Exploratory, grouped temporal rule baselines within each opening version.
+
+ Mixed-version dependency groups are disclosed and excluded, not split across
+ cohorts. Different version windows are not a causal or paired comparison.
+ """
+ if len(minimums)!=3 or any(type(n) is not int or n<=0 for n in minimums):
+  raise ValueError('version-aware minimums must be three positive integers')
+ def opening_version(item):
+  value=item.get('bot_version')
+  return value if isinstance(value,str) and value and value==value.strip() else 'UNKNOWN_VERSION'
+ counts=Counter();excluded=Counter();cohort_groups=defaultdict(list);mixed=[]
+ evidence=[]
+ for group in groups:
+  if not group:continue
+  evidence.append([{
+   'trade_id':r.get('trade_id'),
+   'dependency_group_id':r.get('dependency_group_id'),
+   'opening_timestamp':r.get('opening_timestamp'),
+   'closing_timestamp':r.get('closing_timestamp'),
+   'bot_version':opening_version(r),
+   'side':r.get('side'),
+   'regime':r.get('regime'),
+   'binary_win':(r.get('labels') or {}).get('binary_win'),
+  } for r in group])
+  versions={opening_version(r) for r in group}
+  counts.update(opening_version(r) for r in group)
+  if len(versions)>1:
+   mixed.append(group)
+   excluded.update(opening_version(r) for r in group)
+  else:cohort_groups[next(iter(versions))].append(group)
+ names=('majority','prior','side','regime','side_regime')
+ report={'schema_version':1,
+         'fingerprint':_fp({'method':'version-aware-rule-baseline-v1',
+                            'source_fingerprint':source_fingerprint,
+                            'evidence':evidence,'minimums':minimums,
+                            'seed':seed,'rules':names}),
+         'comparison_policy':'NO_CROSS_VERSION_WINNER_CLAIM',
+         'minimums':dict(zip(('train','validation','test'),minimums)),
+         'mixed_version_groups':{'count':len(mixed),'rows':sum(map(len,mixed))},
+         'cohorts':{}}
+ for version in sorted(counts):
+  selected_groups=sorted(cohort_groups[version],key=lambda group:min(r.get('opening_timestamp') or '' for r in group))
+  eligible=sum(map(len,selected_groups))
+  cohort={'status':None,'total_rows':counts[version],'eligible_rows':eligible,
+          'excluded_mixed_group_rows':excluded[version],
+          'dependency_groups':len(selected_groups),'flags':[]}
+  report['cohorts'][version]=cohort
+  if version=='UNKNOWN_VERSION':cohort['status']='UNKNOWN_VERSION';continue
+  if eligible<sum(minimums):cohort['status']='INSUFFICIENT_SAMPLE';continue
+  split=temporal_split(selected_groups,minimums)
+  cohort['flags']=split['flags']
+  if 'profiles' in split:cohort['split_profiles']=split['profiles']
+  if not split['viable']:cohort['status']='TEMPORAL_SPLIT_UNVIABLE';continue
+  train,validation,test=split['parts']
+  profiles=[profile(part) for part in (train,validation,test)]
+  cohort.update(zip(('train','validation','test'),profiles))
+  group_sets=[{r['dependency_group_id'] for r in part} for part in (train,validation,test)]
+  if group_sets[0]&group_sets[1] or group_sets[0]&group_sets[2] or group_sets[1]&group_sets[2]:
+   cohort['status']='GROUP_CROSSING';continue
+  if any(len(group_ids)<2 for group_ids in group_sets):
+   cohort['status']='INSUFFICIENT_INDEPENDENT_GROUPS';continue
+  if 'SPLIT_CLASS_GAP' in split['flags']:
+   cohort['status']='CLASS_GAP';continue
+  yv=[r['labels']['binary_win'] for r in validation]
+  yt=[r['labels']['binary_win'] for r in test]
+  rules={}
+  for name in names:
+   val_p=_rule(train,validation,name)
+   rules[name]={'validation':metrics(yv,val_p)}
+  chosen=min(names,key=lambda name:(-(rules[name]['validation']['balanced_accuracy'] or 0),
+                                    rules[name]['validation']['log_loss'],name))
+  chosen_test=_rule(train,test,chosen)
+  majority_test=_rule(train,test,'majority')
+  ci=grouped_bootstrap(test,chosen_test,majority_test,seed)
+  cohort.update(status='EVALUATED_EXPLORATORY',rules=rules,
+                selected_by_validation=chosen,
+                selected_test_metrics=metrics(yt,chosen_test),
+                majority_test_metrics=metrics(yt,majority_test),
+                difference_vs_majority_ci95=ci['difference_vs_majority'],
+                test_group_count=len(group_sets[2]))
+ return report
+
 def run_baseline(version=None,side=None,regime=None,date_from=None,date_to=None,manifest=None,audit_output=None,seed=42,min_train=60,min_validation=25,min_test=25,walk=False):
  rows,audit,allowed=load_trusted(manifest,audit_output,version=version,side=side,regime=regime,date_from=date_from,date_to=date_to);gs,dep=dependency_groups(rows);sp=temporal_split(gs,(min_train,min_validation,min_test));opts=locals();fp=_fp({'audit':audit.get('dataset_fingerprint'),'ids':[r['trade_id'] for r in rows],'seed':seed,'filters':[version,side,regime,date_from,date_to]});base={'baseline_schema_version':1,'generated_at':datetime.now(timezone.utc).isoformat(),'commit':ml_dataset_audit._git_commit(),'dataset_fingerprint':audit.get('dataset_fingerprint'),'fingerprint':fp,'seed':seed,'options':{'version':version,'side':side,'regime':regime,'from':date_from,'to':date_to,'min_train':min_train,'min_validation':min_validation,'min_test':min_test,'walk_forward':walk},'python_version':platform.python_version(),'sklearn_version':sklearn.__version__,'numpy_version':np.__version__,'scipy_version':scipy.__version__,'dataset_profile':profile(rows),'dependency_groups':dep,'temporal_split':{k:v for k,v in sp.items() if k!='parts'}}
+ base['version_aware_evaluation']=version_aware_evaluation(gs,(min_train,min_validation,min_test),seed,audit.get('dataset_fingerprint'))
  if not sp['viable']:return base|{'ready_for_xgboost_experiment':False,'blocking_reasons':['TEMPORAL_SPLIT_INSUFFICIENT_SAMPLE'],'warnings':sp['flags']}
  tr,va,te=sp['parts'];num=[x for x in NUM if x in allowed and sum(r.get('features',{}).get(x) is None for r in tr)/len(tr)<=.4];cat=[x for x in CAT if x in allowed];st=stability(tr,va,te,num,cat);use=set(st['stable_features']);num=[x for x in num if x in use];cat=[x for x in cat if x in use];models,best=evaluate(tr,va,te,num,cat);pbest=models[best]['probabilities'];pmajor=models['majority']['probabilities'];cis=grouped_bootstrap(te,pbest,pmajor,seed);wf=walk_forward_eval(gs,num,cat,min_train,max(10,min_test/2)) if walk else {'not_run':True};bm=models[best]['test'];mm=models['majority']['test'];beats=(bm['balanced_accuracy'] or 0)>(mm['balanced_accuracy'] or 0) and bm['log_loss']<models['prior']['test']['log_loss'];stable_signal=bool(beats and cis['difference_vs_majority'] and cis['difference_vs_majority']['lower_95']>0 and (not walk or len(wf.get('folds',[]))>=2));warnings=['EXPLORATORY_ONLY','MULTIPLE_COMPARISONS_RISK']+sp['flags']+([] if beats else ['SMALL_EFFECT_SIZE'])
  for v in models.values():v.pop('probabilities')
  versions={v:{'count':len(p),'win_rate':statistics.fmean(r['labels']['binary_win'] for r in p),'pnl':sum(r['labels']['pnl_usdt'] for r in p)} for v in sorted({r.get('bot_version') for r in rows}) if (p:=[r for r in rows if r.get('bot_version')==v])}
  return base|{'features':{'numeric':num,'categorical':cat,'excluded':list(FORBIDDEN)},'feature_stability':st,'version_analysis':{'current_version':version_history.current_version(),'versions':versions,'flags':['VERSION_SHIFT_DETECTED'] if len(versions)>1 else []},'classification_metrics':models,'economic_metrics':{k:v['economic_test'] for k,v in models.items()},'walk_forward':wf,'confidence_intervals':cis,'model_comparison':{'best_baseline_by_validation':best,'final_test_result':bm,'beats_majority_baseline':beats,'beats_rule_based_baselines':all((bm['balanced_accuracy'] or 0)>(models[n]['test']['balanced_accuracy'] or 0) for n in ('side','regime','side_regime')),'stable_out_of_sample_signal':stable_signal},'ready_for_xgboost_experiment':True,'blocking_reasons':[],'warnings':sorted(set(warnings)),'recommendations':{'recommended_features':st['recommended_feature_set_for_xgboost'],'recommended_split':'grouped temporal 60/20/20 then walk-forward','recommended_grouping':dep['rule'],'recommended_metrics':['balanced_accuracy','log_loss','brier_score','pr_auc','economic metrics'],'recommended_minimum_sample':[min_train,min_validation,min_test]}}
 def write_artifacts(r,out):
- os.makedirs(out,exist_ok=True);names=('summary','dataset_profile','dependency_groups','temporal_split','version_analysis','feature_stability','classification_metrics','economic_metrics','walk_forward','model_comparison','recommendations')
+ os.makedirs(out,exist_ok=True);names=('summary','dataset_profile','dependency_groups','temporal_split','version_analysis','version_aware_evaluation','feature_stability','classification_metrics','economic_metrics','walk_forward','model_comparison','recommendations')
  for n in names:
   v=r if n=='summary' else r.get(n,{})
   with open(os.path.join(out,n+'.json')+'.tmp','w') as f:json.dump(v,f,indent=2,sort_keys=True);f.write('\n')
