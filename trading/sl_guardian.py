@@ -6,7 +6,7 @@ Ultra liviano: no hace análisis, no abre posiciones.
 """
 import sys, os, time, json
 sys.path.insert(0, os.path.dirname(__file__))
-import utils, config, decision_timeline, binance_client
+import utils, config, decision_timeline, binance_client, futures_close
 from quantity_integrity import format_decimal_quantity
 from spot_recovery_lock import is_spot_long_recovery_pending
 from analytics import AnalyticsLogger
@@ -343,73 +343,31 @@ def _close_spot_market(symbol, qty, price_now):
         return 'failed', 0.0
 
 
-_FUTURES_TERMINAL_UNFILLED = {'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH'}
-_CLOSE_CONFIRM_ATTEMPTS = 3
-
-
 def _close_fut_market(symbol, qty, entry, price_now):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
 
-    status is 'closed' only when the order lookup confirms it FILLED for the
-    full quantity. Every other outcome keeps the position and its TP/SL
-    protections instead of booking PnL for a close that may not have happened:
-
-    - 'failed': the POST was not accepted, or the order ended unfilled;
-    - 'unconfirmed': the order was accepted but its fill could not be confirmed
-      (lookup errors, still NEW, or partially filled). The next cycle or
-      Guardian run re-checks the real position through positionRisk.
+    Delegates to futures_close.close_short_market: 'closed' only when the order
+    is confirmed FILLED for the full quantity; 'failed' or 'unconfirmed'
+    otherwise, in which case the caller keeps the position and its TP/SL.
     """
-    try:
-        order = BINANCE.fut_signed('POST', '/fapi/v1/order', {
-            'symbol': symbol, 'side': 'BUY', 'type': 'MARKET',
-            'quantity': str(qty), 'reduceOnly': 'true',
-        })
-    except Exception as e:
-        utils.send_alert(f'🚨 Guardian no pudo cerrar CORTO {symbol}: {e}')
-        return 'failed', None
-    order_id = order.get('orderId') if isinstance(order, dict) else None
+    status, pnl = futures_close.close_short_market(
+        BINANCE, symbol, qty, entry, price_now,
+        alert=utils.send_alert, sleep=time.sleep, label='Guardian: cierre CORTO',
+    )
+    if status == futures_close.FAILED:
+        return status, pnl
     try:
         decision_timeline.record_guardian_event(
             'guardian_futures_buy',
             symbol,
             'SHORT',
-            f'Guardian futures close order sent for {symbol}',
+            f'Guardian futures close {status} for {symbol}',
             level='WARNING',
-            details={'order_id': order_id, 'quantity': qty},
+            details={'quantity': qty, 'status': status},
         )
     except Exception:
         pass
-
-    last_status = None
-    for attempt in range(_CLOSE_CONFIRM_ATTEMPTS):
-        time.sleep(2 if attempt == 0 else 1)
-        try:
-            d = BINANCE.fut_signed('GET', '/fapi/v1/order', {
-                'symbol': symbol, 'orderId': order_id,
-            })
-        except Exception:
-            continue
-        last_status = str(d.get('status') or '').upper()
-        try:
-            executed = float(d.get('executedQty') or 0)
-        except (TypeError, ValueError):
-            executed = 0.0
-        if last_status == 'FILLED' and executed > 0 and executed >= float(qty) * (1 - 1e-9):
-            try:
-                fill = float(d.get('avgPrice') or 0)
-            except (TypeError, ValueError):
-                fill = 0.0
-            if fill <= 0:
-                fill = price_now
-            return 'closed', (entry - fill) * executed * (1 - config.FUTURES_FEE_RATE * 2)
-        if last_status in _FUTURES_TERMINAL_UNFILLED and executed <= 0:
-            utils.send_alert(f'🚨 Guardian: cierre CORTO {symbol} no ejecutado (status {last_status})')
-            return 'failed', None
-    utils.send_alert(
-        f'🚨 Guardian: cierre CORTO {symbol} sin confirmar (status {last_status or "desconocido"}); '
-        'posición conservada hasta reconciliar'
-    )
-    return 'unconfirmed', None
+    return status, pnl
 
 
 if __name__ == '__main__':

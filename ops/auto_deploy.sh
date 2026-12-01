@@ -163,7 +163,9 @@ main() {
     return 0
   fi
 
-  if ! bot_git fetch --quiet origin main; then
+  # Bounded: the unit has no timeout (so a deploy is never killed midway), and a
+  # hung fetch would otherwise hold the lock and block every later run.
+  if ! as_bot timeout 120 git -C "$WORKTREE" fetch --quiet origin main; then
     say "SKIP_FETCH_FAILED"
     return 0
   fi

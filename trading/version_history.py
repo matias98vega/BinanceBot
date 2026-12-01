@@ -231,6 +231,8 @@ VERSION_HISTORY = [
         'known_bugs': [
             'Guardian SHORT software SL fallback raised UnicodeEncodeError before closing; also present in earlier versions (audit F-01)',
             'A failed Guardian SHORT close dropped the position and cancelled its TP/SL; also present in earlier versions (audit F-02)',
+            'A failed cycle SHORT close (software SL or stale exit) dropped the position; also present in earlier versions (audit F-19)',
+            'A transient native SL lookup error erased sl_order_id; also present in earlier versions (audit F-20)',
         ],
         'limitations': [
             'Applies only to future Spot LONG execution and management; historical trades are immutable',
@@ -253,6 +255,9 @@ VERSION_HISTORY = [
             'Guardian SHORT software stop-loss alerts are valid UTF-8 and the reduceOnly MARKET close is attempted',
             'A Guardian SHORT close is booked only after the order lookup confirms it FILLED for the full quantity',
             'A failed, expired, partial or unconfirmed Guardian SHORT close keeps the position, its TP and native SL',
+            'Cycle SHORT software SL and stale exits use the same confirmed close and keep the position when unconfirmed',
+            'A SHORT that is gone or confirmed closed cancels both its TP and its native SL',
+            'A transient native SL lookup error no longer erases sl_order_id from state',
         ],
         'known_bugs': [],
         'limitations': [
@@ -262,6 +267,8 @@ VERSION_HISTORY = [
         'fixes': [
             'Lone UTF-16 surrogates removed from the Guardian SHORT alert (audit F-01)',
             'Failed Guardian SHORT closes no longer delete state, book PnL or cancel protections (audit F-02)',
+            'Failed cycle SHORT closes no longer delete state or cancel the TP (audit F-19)',
+            'Native SL ids survive transient lookup errors (audit F-20)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',
