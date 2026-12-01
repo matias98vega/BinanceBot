@@ -121,10 +121,11 @@ posición, se cancelaron las órdenes 111 y 222 y se contabilizaron -9.99 USDT.
   abrir un LONG por un reintento.
 - **Prevención:** tests offline de cierre confirmado, cierre fallido, fallo
   solo en la consulta de fill y contrato del helper.
-- **Versionado:** según `VERSIONING_POLICY.md`, "Guardian close policy" es un
-  cambio conductual. **Decisión pendiente del operador:** abrir una nueva
-  `bot_version` (por ejemplo `v1.8-guardian-short-close-fix`) o registrarlo
-  como fix del comportamiento documentado. El PR no modifica `VERSION`.
+- **Versionado:** "Guardian close policy" es un cambio conductual según
+  `VERSIONING_POLICY.md`, así que se abrió `v1.8-guardian-short-close-fix`
+  (capability `guardian-short-close-confirmation-v1`). Los trades abiertos
+  antes conservan su versión de apertura; no hay backfill. La v1.7 registra
+  F-01/F-02 como `known_bugs`.
 - **Despliegue:** `sl_guardian.py` está en `SPOT_CRITICAL_FILES` de
   `ops/deploy_spot_safety.py`. Con LONGs abiertos el preflight lo detecta como
   cambio crítico y bloquea el cutover (falla cerrado). Desplegar sin LONGs

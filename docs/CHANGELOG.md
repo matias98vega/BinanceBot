@@ -1,3 +1,12 @@
+# 2026-12-01 — Guardian SHORT close safety v1.8
+
+- New runtime `v1.8-guardian-short-close-fix`; existing trades retain their opening version.
+- Behavioral capability `guardian-short-close-confirmation-v1` is anchored to commit `4edc6e751796b643b2dbb14661f65ddfd34dd4b0`.
+- Guardian SHORT software SL alert no longer raises `UnicodeEncodeError`, so the fallback close actually runs (audit F-01).
+- A failed Guardian SHORT close keeps the position, its TP and native SL, and retries; only accepted closes are booked (audit F-02).
+- Audit findings and their resolutions are tracked in `docs/AUDIT_FINDINGS.md`.
+- No strategy, scoring, sizing, TP/SL levels, LONG Guardian, preventive exits or historical-data changes.
+
 # 2026-08-17 — Spot market status guard v1.4
 
 - New runtime `v1.4-spot-market-status-guard`; existing trades retain their opening version.

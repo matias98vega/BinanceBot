@@ -1,6 +1,6 @@
 # Functional versioning and capability epochs
 
-BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.7-partial-spot-quantity-safety`, an approved behavioral Spot execution-safety release.
+BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.8-guardian-short-close-fix`, a behavioral Guardian SHORT close-safety release.
 
 ## Taxonomy
 
@@ -52,6 +52,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.5: preventive Futures SHORT closes require attributable exchange evidence.
 - v1.6: preventive Spot LONG closes require attributable exchange evidence.
 - v1.7: all productive Spot LONG order quantities use fixed decimals; partial and OCO recovery remain capped to managed inventory.
+- v1.8: the Guardian SHORT software stop-loss can execute (UTF-8 safe alert) and books a close only after Binance accepts it; a failed close keeps the position and its TP/SL (audit F-01/F-02).
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 

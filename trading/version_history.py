@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.7-partial-spot-quantity-safety'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.8-guardian-short-close-fix'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -220,7 +220,7 @@ VERSION_HISTORY = [
         'version': 'v1.7-partial-spot-quantity-safety',
         'label': 'Canonical Spot quantity safety',
         'started_at': '2026-09-21T19:55:00Z',
-        'ended_at': None,
+        'ended_at': '2026-12-01T19:41:02Z',
         'capabilities': [
             'Partial LONG Spot quantities use exact Decimal normalization and fixed-point serialization',
             'Entry BUY, OCO, MARKET SELL, Guardian and preventive Spot payloads use the same fixed-point formatter',
@@ -228,7 +228,10 @@ VERSION_HISTORY = [
             'Ambiguous SELL outcomes use deterministic order lookup and retain recoverable local state',
             'Recovery-pending Spot LONGs defer lifecycle, Guardian and preventive closes until origin-specific reconciliation',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'Guardian SHORT software SL fallback raised UnicodeEncodeError before closing (audit F-01)',
+            'A failed Guardian SHORT close dropped the position and cancelled its TP/SL (audit F-02)',
+        ],
         'limitations': [
             'Applies only to future Spot LONG execution and management; historical trades are immutable',
             'Does not change partial percentage, TP/SL policy, strategy, sizing, Guardian or preventive thresholds',
@@ -237,6 +240,28 @@ VERSION_HISTORY = [
             'Small Spot quantities are never sent in scientific notation',
             'OCO recovery no longer absorbs pre-existing free asset inventory',
             'A failed or ambiguous partial cannot invent PnL or delete the managed position',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.8-guardian-short-close-fix',
+        'label': 'Confirmed Guardian SHORT software stop-loss closes',
+        'started_at': '2026-12-01T19:41:02Z',
+        'ended_at': None,
+        'capabilities': [
+            'Guardian SHORT software stop-loss alerts are valid UTF-8 and the reduceOnly MARKET close is attempted',
+            'A Guardian SHORT close is booked only after Binance accepts the close order',
+            'A failed Guardian SHORT close keeps the position, its TP and native SL, and retries on the next run',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies only to future Guardian SHORT closes; historical trades are immutable',
+            'Does not change strategy, sizing, TP/SL levels, LONG Guardian behavior or preventive exits',
+        ],
+        'fixes': [
+            'Lone UTF-16 surrogates removed from the Guardian SHORT alert (audit F-01)',
+            'Failed Guardian SHORT closes no longer delete state, book PnL or cancel protections (audit F-02)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',
