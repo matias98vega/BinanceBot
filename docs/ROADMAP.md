@@ -89,7 +89,7 @@ El dual-reader shadow compara las salidas exactas de los consumidores principale
 | Comparación robusta entre versiones | PARCIAL | reporte temporal por versión aditivo y offline; sólo v1.5/v1.7 tienen split exploratorio en el snapshot 2026-11-05 | Revisar criterios de muestra y mix; las ventanas no permiten declarar una versión ganadora ni inferir causalidad | Manifiesto y baseline | Alta |
 | Detección de drift | PENDIENTE | no existe monitor estadístico formal | Drift de features, labels, símbolos y performance | Dataset versionado | Media |
 | Feature schema pre-entry v2 | COMPLETADO | registro canónico, captura local y auditor semántico | Acumular al menos 150 cierres nuevos sin backfill | Feature Store | Alta |
-| Walk-forward básico sin ML | PARCIAL | baseline global produjo 51 pliegues en el snapshot 2026-11-05 | Evaluar estabilidad por cohorte y dependencia; señal global estable aún no demostrada | Baseline reproducible | Alta |
+| Walk-forward básico sin ML | PARCIAL | baseline global produjo 51 pliegues en el snapshot 2026-11-05; estabilidad por cohorte no evaluable: máximo 81 grupos frente a 90 necesarios para dos tests futuros | Reevaluar con muestra suficiente por versión y grupos completos; señal global estable aún no demostrada | Baseline reproducible | Alta |
 
 ## Fase ML offline
 
@@ -184,8 +184,8 @@ Cumplir estos criterios no autoriza cambios live: sólo habilita evaluación off
 
 ## Próximas cinco tareas priorizadas
 
-1. Evaluar estabilidad temporal por cohorte y dependencia antes de interpretar las métricas exploratorias; ninguna cohorte actual alcanza el piso de grupos en test.
-2. Actualizar Changelog y README frente a la release v1.7 en una tarea documental separada.
+1. Actualizar Changelog y README frente a la release v1.7 en una tarea documental separada.
+2. Reevaluar estabilidad temporal por cohorte cuando alguna versión reúna al menos 90 grupos distintos y cumpla los mínimos de trades y clases; las métricas actuales no prueban estabilidad.
 3. Ampliar tapes sanitizados y escenarios ciclo→persistencia→Telegram sin operaciones.
 4. Observar el gate pre-entry en AUDIT_ONLY y preparar decisión separada de ENFORCE.
 5. Preparar playbooks manuales idempotentes para recovery, sin ejecutar acciones live.

@@ -56,6 +56,25 @@ Con el piso de muestra fijado después de esa observación, ni v1.5 ni v1.7
 alcanzan 20 grupos distintos en test; v1.7 tampoco los alcanza en
 validation. Sus métricas permanecen exploratorias.
 
+### Estabilidad temporal dentro de una versión
+
+Para evaluar estabilidad se necesitan al menos dos ventanas de test futuras y
+distintas dentro de la misma cohorte, con grupos de dependencia completos y sin
+usar versiones ajenas. Aplicando el piso anterior a una primera partición y a
+dos ventanas consecutivas de test, hacen falta como condición necesaria 30
+grupos de train + 20 de validation + 20 por cada test = 90 grupos distintos.
+Llegar a 90 no basta por sí solo: también deben cumplirse los mínimos de trades
+y de ambas clases en cada partición. El walk-forward global agrupa versiones y
+por eso sus pliegues no sustituyen esta evaluación dentro de una cohorte.
+
+En el snapshot offline del 2026-11-05 (dataset fingerprint
+`24eea3f35c0dc8f1005c47422f0d58bb18a077c437066b8086bb56dc73b8ff2d`),
+v1.5 tiene 81 grupos elegibles y v1.7 tiene 75; las demás cohortes tienen
+menos. El resultado de estabilidad temporal por cohorte es **no evaluable por
+muestra insuficiente**, no estable ni inestable. Repetir la evaluación sólo
+cuando una cohorte alcance el mínimo necesario, manteniendo el mismo criterio
+antes de mirar sus métricas futuras.
+
 ```bash
 .venv/bin/python trading/run_statistical_baseline.py --json
 .venv/bin/python trading/run_statistical_baseline.py --walk-forward
