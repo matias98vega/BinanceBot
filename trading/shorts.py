@@ -7,7 +7,7 @@ TP: orden LIMIT + reduceOnly=true.
 import sys, os, time, math
 import urllib.error as _ue
 sys.path.insert(0, os.path.dirname(__file__))
-import utils, config, capital_manager, decision_timeline, binance_client, pre_entry_safety_gate
+import utils, config, capital_manager, decision_timeline, binance_client, pre_entry_safety_gate, futures_close
 
 BINANCE = binance_client.get_default_client()
 
@@ -412,7 +412,9 @@ def manage_short(pos, state):
         if pos_amt == 0:
             # Posición cerrada (TP ejecutado o liquidada)
             pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
-            _cancel_tp(pos)
+            # The position is gone: cancel whichever protection is still live
+            # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
+            _cancel_short_protections(pos)
             if price_now < entry:
                 return 'closed_tp', price_now, pnl
             else:
@@ -432,23 +434,25 @@ def manage_short(pos, state):
             order_info = BINANCE.fut_signed('GET', '/fapi/v1/order', {
                 'symbol': sym, 'orderId': int(sl_order_id)
             })
-            status = order_info.get('status', '')
-            if status not in ('NEW', 'PARTIALLY_FILLED'):
-                # La orden ya no está activa (cancelada, expirada, o ejecutada sin cerrar posición)
+            status = str(order_info.get('status', '') or '').upper()
+            if status in futures_close.TERMINAL_UNFILLED or status == 'FILLED':
+                # La orden ya no está activa (cancelada, expirada, rechazada o ejecutada)
                 pos['sl_order_id'] = ''
                 sl_order_id = ''
         except Exception:
-            # Si no podemos verificar, asumimos que no existe y activamos el guardian
-            pos['sl_order_id'] = ''
-            sl_order_id = ''
+            # Sin evidencia no se borra el id (audit F-20): el STOP_MARKET puede seguir
+            # activo. El Guardian verifica la posición real vía positionRisk igualmente.
+            pass
 
     if not sl_order_id and price_now >= sl:
         # Guardian software: SL nativo no existe o fue cancelado
         if pos.get('dry_run'):
             pnl = (pos['entry_price'] - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
             return 'closed_sl', price_now, pnl
-        pnl = _close_short_market(sym, qty, entry, price_now)
-        _cancel_tp(pos)
+        status, pnl = _close_short_market(sym, qty, entry, price_now)
+        if status != futures_close.CLOSED:
+            return _close_not_confirmed(pos, price_now, status, 'software_sl')
+        _cancel_short_protections(pos)
         decision_timeline.record_guardian_event(
             'short_closed_by_guardian',
             sym,
@@ -463,8 +467,10 @@ def manage_short(pos, state):
     # Stale exit por tiempo máximo (12h) — aunque esté en profit
     elapsed_h  = (time.time() - pos.get('entry_time', time.time())) / 3600
     if elapsed_h > config.STALE_MAX_HOURS:
-        pnl = _close_short_market(sym, qty, entry, price_now)
-        _cancel_tp(pos)
+        status, pnl = _close_short_market(sym, qty, entry, price_now)
+        if status != futures_close.CLOSED:
+            return _close_not_confirmed(pos, price_now, status, 'stale_max_hours')
+        _cancel_short_protections(pos)
         decision_timeline.record_order_event(
             'short_stale_exit',
             sym,
@@ -478,8 +484,10 @@ def manage_short(pos, state):
     # Stale exit por poco movimiento (<0.5% en 5h)
     price_pct  = abs(price_now - entry) / entry * 100
     if elapsed_h > config.STALE_HOURS and price_pct < config.STALE_RANGE_PCT:
-        pnl = _close_short_market(sym, qty, entry, price_now)
-        _cancel_tp(pos)
+        status, pnl = _close_short_market(sym, qty, entry, price_now)
+        if status != futures_close.CLOSED:
+            return _close_not_confirmed(pos, price_now, status, 'stale_range')
+        _cancel_short_protections(pos)
         decision_timeline.record_order_event(
             'short_stale_exit',
             sym,
@@ -551,27 +559,37 @@ def _update_native_sl(symbol, order_id, new_sl_price, qty):
 
 
 def _close_short_market(symbol, qty, entry, price_now):
-    """Cierra short con MARKET. Retorna PnL aproximado."""
+    """Close a SHORT with a confirmed reduceOnly MARKET order.
+
+    Returns (status, pnl); see futures_close.close_short_market. Only 'closed'
+    may remove the position (audit F-19).
+    """
+    return futures_close.close_short_market(
+        BINANCE, symbol, qty, entry, price_now,
+        alert=utils.send_alert, sleep=time.sleep, label='Cierre CORTO',
+    )
+
+
+def _close_not_confirmed(pos, price_now, status, reason):
+    """Keep a SHORT managed after an unconfirmed close; TP and SL stay in place."""
     try:
-        order = BINANCE.fut_signed('POST', '/fapi/v1/order', {
-            'symbol':     symbol,
-            'side':       'BUY',
-            'type':       'MARKET',
-            'quantity':   str(qty),
-            'reduceOnly': 'true',
-        })
-        fill = float(order.get('avgPrice', price_now))
-        if fill == 0:
-            # Esperar fill real
-            time.sleep(2)
-            d = BINANCE.fut_signed('GET', '/fapi/v1/order', {
-                'symbol': symbol, 'orderId': order['orderId']
-            })
-            fill = float(d.get('avgPrice', price_now))
-        pnl = (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
-        return pnl
+        decision_timeline.record_order_event(
+            'short_close_not_confirmed',
+            pos.get('symbol'),
+            'SHORT',
+            f'SHORT {pos.get("symbol")} close {status} ({reason}); position kept',
+            level='CRITICAL',
+            details={'status': status, 'reason': reason, 'price': price_now},
+            related_trade_id=pos.get('id'),
+        )
     except Exception:
-        return (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+        pass
+    return 'close_failed', price_now, None
+
+
+def _cancel_short_protections(pos):
+    """After a confirmed close, cancel the TP and the native SL (not only the TP)."""
+    futures_close.cancel_short_protections(BINANCE, pos)
 
 
 def _cancel_tp(pos):

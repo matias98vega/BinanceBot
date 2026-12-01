@@ -50,8 +50,8 @@ Severidad:
 | F-16 | Baja | ABIERTO | Deriva documental de versiones |
 | F-17 | Baja | ABIERTO | Comentarios con encoding deteriorado (mojibake) |
 | F-18 | Baja | ABIERTO | `blacklist_dynamic.json` versionado y con escritura no atómica |
-| F-19 | Crítica | ABIERTO | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
-| F-20 | Media | ABIERTO | Un error transitorio borra `sl_order_id` del estado |
+| F-19 | Crítica | RESUELTO (PR pendiente de merge) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
+| F-20 | Media | RESUELTO (PR pendiente de merge) | Un error transitorio borra `sl_order_id` del estado |
 | F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
@@ -349,7 +349,7 @@ está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
 
 ## F-19 — `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló
 
-- **Severidad:** Crítica · **Estado:** ABIERTO · **Requiere autorización** (SL/órdenes)
+- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivo:** `trading/shorts.py:553` (`_close_short_market`), llamado desde
   `manage_short` (SL por software y salidas por estancamiento).
 - **Origen:** revisión independiente del PR #1.
@@ -359,13 +359,29 @@ está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
 `manage_short` devuelve `closed_sl`/`closed_manual`, `handle_close` borra la
 posición y `_cancel_tp` cancela el TP.
 
-**Corrección propuesta.** Reutilizar el contrato `(status, pnl)` con
-confirmación `FILLED` de F-02 y conservar la posición si el cierre no se
-confirma.
+### Resolución
+
+- **Qué:** la confirmación de cierre de F-02 pasó al módulo compartido
+  `trading/futures_close.py`, que ahora usan el Guardian y `manage_short`
+  (SL por software y las dos salidas por estancamiento). Si el cierre no se
+  confirma `FILLED` por la cantidad completa, `manage_short` devuelve
+  `close_failed`; el ciclo conserva la posición con su TP y su SL nativo y
+  registra `short_close_not_confirmed` (CRITICAL).
+- **Hallazgo adicional:** tras un cierre por software o cuando la posición ya
+  no existe en el exchange (por ejemplo, porque se ejecutó el TP), solo se
+  cancelaba el TP y el STOP_MARKET nativo quedaba huérfano, con riesgo de
+  cerrar un SHORT futuro del mismo símbolo. Ahora se cancelan ambas
+  protecciones.
+- **Prevención:** `trading/test_short_cycle_close.py`, con cierre confirmado,
+  fallido, expirado, parcial y `NEW`, posición ya cerrada en el exchange y
+  contrato del módulo compartido. 6 de esos tests fallaban con el código
+  anterior.
+- **Versionado:** se incluye en `v1.8-guardian-short-close-fix`, que todavía
+  no se había desplegado ni tenía trades abiertos.
 
 ## F-20 — Un error transitorio borra `sl_order_id` del estado
 
-- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (SL)
+- **Severidad:** Media · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivo:** `trading/shorts.py:436` (`manage_short`).
 - **Origen:** revisión independiente del PR #1.
 
@@ -373,8 +389,15 @@ confirma.
 pone `sl_order_id = ''` aunque el STOP_MARKET siga activo. Se pierde el id para
 cancelarlo, y un stop huérfano podría cerrar un SHORT nuevo en el mismo símbolo.
 
-**Corrección propuesta.** Limpiar el id solo ante un estado terminal confirmado
-(`CANCELED`, `EXPIRED`, `FILLED`), nunca ante errores de transporte.
+### Resolución
+
+- **Qué:** el id se borra solo ante un estado terminal confirmado
+  (`CANCELED`, `EXPIRED`, `REJECTED`, `EXPIRED_IN_MATCH`, `FILLED`). Ante un
+  error de consulta se conserva, y mientras el SL nativo pueda estar activo no
+  se lanza el cierre por software; el Guardian sigue verificando la posición
+  real vía `positionRisk`.
+- **Prevención:** tests de error transitorio (conserva el id y no cierra) y de
+  estado terminal (borra el id y habilita el SL por software).
 
 ## F-21 — Guardian repite alertas mientras un cierre sigue fallando
 
@@ -412,3 +435,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | F-01, F-02 | [PR #1](https://github.com/matias98vega/BinanceBot/pull/1) | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |
 | 2026-12-01 | — | [PR #2](https://github.com/matias98vega/BinanceBot/pull/2), [PR #3](https://github.com/matias98vega/BinanceBot/pull/3) | Trabajo de Codex que estaba solo en el VPS, rescatado e integrado |
 | 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
+| 2026-12-01 | F-19, F-20 | PR pendiente | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |

@@ -4,6 +4,8 @@
 - Behavioral capability `guardian-short-close-confirmation-v1` is anchored to commit `4edc6e751796b643b2dbb14661f65ddfd34dd4b0`.
 - Guardian SHORT software SL alert no longer raises `UnicodeEncodeError`, so the fallback close actually runs (audit F-01).
 - A Guardian SHORT close is booked only when the order is confirmed FILLED; failed, expired, partial or unconfirmed closes keep the position, its TP and native SL (audit F-02).
+- The cycle's SHORT software SL and stale exits use the same confirmed close; unconfirmed closes keep the position (audit F-19). Once a SHORT is gone or confirmed closed, both TP and native SL are cancelled.
+- A transient native SL lookup error no longer erases `sl_order_id` (audit F-20).
 - Audit findings and their resolutions are tracked in `docs/AUDIT_FINDINGS.md`.
 - No strategy, scoring, sizing, TP/SL levels, LONG Guardian, preventive exits or historical-data changes.
 
