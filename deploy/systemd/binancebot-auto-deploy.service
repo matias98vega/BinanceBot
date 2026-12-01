@@ -1,0 +1,12 @@
+[Unit]
+Description=BinanceBot automatic deploy of origin/main when the bot is flat
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Root-owned copy installed by ops/install_auto_deploy.sh; it runs the
+# worktree's ops/deploy_immutable_release.sh only when no position is open.
+ExecStart=/usr/local/sbin/binancebot-auto-deploy
+TimeoutStartSec=45min
+Nice=5

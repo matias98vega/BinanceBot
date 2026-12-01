@@ -1,0 +1,65 @@
+# Deploy automático
+
+`binancebot-auto-deploy` despliega `origin/main` en el VPS sin intervención
+manual, y solo cuando el bot no tiene posiciones abiertas.
+
+## Qué hace
+
+Un timer de systemd ejecuta `/usr/local/sbin/binancebot-auto-deploy` (copia
+root de `ops/auto_deploy.sh`) cada 10 minutos. En cada corrida:
+
+1. Hace `git fetch` de `origin/main` como usuario `binancebot`.
+2. Si la release activa ya es `origin/main`, termina sin hacer nada.
+3. Si la carpeta `/home/binancebot/BinanceBot` no está limpia en `main`, se
+   bloquea y avisa una vez.
+4. Avanza `main` por fast-forward.
+5. Si `state.json` tiene alguna posición abierta (o no se puede leer),
+   espera: avisa una vez por commit ("Deploy pendiente") y reintenta en la
+   próxima corrida.
+6. Con cero posiciones, ejecuta `ops/deploy_immutable_release.sh`, que
+   mantiene sus propios controles: validación aislada, chequeo GET-only fresco
+   antes del cutover, verificación de 3 ciclos y rollback automático.
+
+| Resultado del deploy | Acción |
+|---|---|
+| `IMMUTABLE_RELEASE_DEPLOYED` | Avisa "Deploy completado". |
+| `BLOCKED_PRE_CUTOVER` | No cambió nada; reintenta en 10 minutos (avisa una vez). |
+| Cualquier otro (rollback, fallo, resultado desconocido) | Marca el commit como fallido, avisa CRITICAL y **no lo reintenta**. Un commit nuevo en `main` vuelve a intentarse. |
+
+No envía órdenes, no modifica el estado del bot y no tiene modo forzado.
+
+## Instalación (una vez, con sudo)
+
+```bash
+cd /home/binancebot/BinanceBot && sudo bash ops/install_auto_deploy.sh
+```
+
+Volver a ejecutar el instalador actualiza la copia root después de cambios en
+`ops/auto_deploy.sh`; el timer nunca ejecuta como root el archivo editable del
+repositorio. Para desinstalar: `sudo bash ops/install_auto_deploy.sh --uninstall`.
+
+## Observación
+
+```bash
+systemctl list-timers binancebot-auto-deploy.timer
+journalctl -u binancebot-auto-deploy.service -n 50
+ls /var/lib/binancebot-auto-deploy/
+```
+
+Para reintentar un commit marcado como fallido, después de corregir la causa,
+borrar `/var/lib/binancebot-auto-deploy/failed-<commit>` o mergear un commit
+nuevo.
+
+## Modelo de confianza
+
+El script de deploy ya ejecutaba como root código de la release candidata
+(chequeo de seguridad previo al cutover). Por eso, quien puede mergear a `main`
+controla el VPS en el próximo deploy, sea manual o automático. `main` debe
+estar protegida en GitHub y solo recibir cambios por PR con tests y revisión
+(ver `AGENTS.md`, sección "Autonomía delegada").
+
+## Verificación offline
+
+```bash
+bash ops/test_auto_deploy.sh
+```

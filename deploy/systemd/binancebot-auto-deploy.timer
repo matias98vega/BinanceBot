@@ -1,0 +1,12 @@
+[Unit]
+Description=Check every 10 minutes whether a new BinanceBot release can be deployed
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Persistent=false
+Unit=binancebot-auto-deploy.service
+
+[Install]
+WantedBy=timers.target
