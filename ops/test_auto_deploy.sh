@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Offline harness for ops/auto_deploy.sh. Everything lives in a temporary
+# directory: a local bare "origin", a worktree, a fake current release and a
+# stub deploy script. No systemd, network, Binance or root access is used.
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AUTO_DEPLOY="${SCRIPT_DIR}/auto_deploy.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+PASS=0
+
+fail() { printf '[FAIL] %s\n' "$*"; exit 1; }
+pass() { PASS=$((PASS + 1)); printf '[PASS] %s\n' "$*"; }
+
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+
+git init -q --bare -b main "$TMP/origin.git"
+git clone -q "$TMP/origin.git" "$TMP/worktree" 2>/dev/null
+git -C "$TMP/worktree" commit -q --allow-empty -m base
+git -C "$TMP/worktree" push -q origin HEAD:main 2>/dev/null
+BASE="$(git -C "$TMP/worktree" rev-parse HEAD)"
+
+mkdir -p "$TMP/release/trading"
+printf '%s\n' "$BASE" > "$TMP/release/.release-commit"
+ln -s "$TMP/release" "$TMP/current"
+
+cat > "$TMP/deploy_stub.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'called\n' >> "$STUB_CALLS"
+printf '%s\n' "${GIT_CONFIG_KEY_0:-}=${GIT_CONFIG_VALUE_0:-}" > "$STUB_GITCFG"
+printf '[RESULT] %s\n' "$STUB_RESULT"
+[[ "$STUB_RESULT" == IMMUTABLE_RELEASE_DEPLOYED ]]
+STUB
+cat > "$TMP/notify_stub.sh" <<'STUB'
+#!/usr/bin/env bash
+[[ -e "$NOTIFY_FAIL" ]] && exit 1
+printf '%s|%s\n' "$1" "$2" >> "$NOTIFY_LOG"
+STUB
+chmod +x "$TMP/deploy_stub.sh" "$TMP/notify_stub.sh"
+
+export AUTO_DEPLOY_HARNESS=1
+export AUTO_DEPLOY_WORKTREE="$TMP/worktree"
+export AUTO_DEPLOY_CURRENT_LINK="$TMP/current"
+export AUTO_DEPLOY_STATE_DIR="$TMP/state"
+export AUTO_DEPLOY_LOCK_FILE="$TMP/lock"
+export AUTO_DEPLOY_BOT_USER="$(id -un)"
+export AUTO_DEPLOY_DEPLOY_SCRIPT="$TMP/deploy_stub.sh"
+export AUTO_DEPLOY_NOTIFY_CMD="$TMP/notify_stub.sh"
+export STUB_CALLS="$TMP/calls" NOTIFY_LOG="$TMP/notify"
+export STUB_GITCFG="$TMP/gitcfg" NOTIFY_FAIL="$TMP/notify_fail"
+export AUTO_DEPLOY_BACKOFF_BASE_SECONDS=0
+export STUB_RESULT=IMMUTABLE_RELEASE_DEPLOYED
+
+run() { bash -c 'source "$1"; main' _ "$AUTO_DEPLOY" 2>&1; }
+calls() { [[ -f "$STUB_CALLS" ]] && wc -l < "$STUB_CALLS" | tr -d ' ' || printf 0; }
+notifies() { grep -c "$1" "$NOTIFY_LOG" 2>/dev/null || true; }
+positions() { printf '{"positions": %s}\n' "$1" > "$TMP/release/trading/state.json"; }
+new_commit() {
+  local clone="$TMP/dev"
+  [[ -d "$clone" ]] || git clone -q "$TMP/origin.git" "$clone" 2>/dev/null
+  git -C "$clone" pull -q origin main 2>/dev/null
+  git -C "$clone" commit -q --allow-empty -m "$1"
+  git -C "$clone" push -q origin HEAD:main 2>/dev/null
+  git -C "$clone" rev-parse HEAD
+}
+set_current() { printf '%s\n' "$1" > "$TMP/release/.release-commit"; }
+
+# A1 up to date: nothing happens.
+positions '[]'
+out="$(run)"
+[[ "$out" == *UP_TO_DATE* && "$(calls)" == 0 ]] || fail "A1 up to date: $out"
+pass "A1 up to date does not deploy"
+
+# A2 new commit with an open position: wait, notify once, no deploy.
+T1="$(new_commit feature1)"
+positions '[{"id": "long_X"}]'
+out="$(run)"
+[[ "$out" == *WAITING_FOR_FLAT*positions=1* && "$(calls)" == 0 ]] || fail "A2 waiting: $out"
+run >/dev/null
+[[ "$(notifies 'Deploy pendiente')" == 1 ]] || fail "A2 waiting notified more than once"
+[[ "$(git -C "$TMP/worktree" rev-parse HEAD)" == "$T1" ]] || fail "A2 worktree not fast-forwarded"
+pass "A2 open position waits and notifies once"
+
+# A3 unreadable state is treated as not flat.
+rm -f "$TMP/release/trading/state.json"
+out="$(run)"
+[[ "$out" == *WAITING_FOR_FLAT*positions=unknown* && "$(calls)" == 0 ]] || fail "A3 unknown state: $out"
+pass "A3 unknown state fails closed"
+
+# A4 flat but safety gate not ready: retry later, no failed marker.
+positions '[]'
+out="$(STUB_RESULT=BLOCKED_PRE_CUTOVER run)"
+[[ "$out" == *outcome=retry* && ! -e "$TMP/state/failed-$T1" ]] || fail "A4 retry: $out"
+STUB_RESULT=BLOCKED_PRE_CUTOVER run >/dev/null
+[[ "$(calls)" == 2 && "$(notifies 'Deploy pospuesto')" == 1 ]] || fail "A4 retry should run again and notify once"
+pass "A4 pre-cutover block retries next tick"
+
+# A5 flat and deploy succeeds.
+out="$(run)"
+[[ "$out" == *outcome=deployed* && "$(notifies 'Deploy completado')" == 1 ]] || fail "A5 deployed: $out"
+set_current "$T1"
+out="$(run)"
+[[ "$out" == *UP_TO_DATE* ]] || fail "A5 after deploy should be up to date: $out"
+[[ "$(cat "$STUB_GITCFG")" == "safe.directory=$TMP/worktree" ]] || fail "A5 safe.directory not passed: $(cat "$STUB_GITCFG")"
+pass "A5 successful deploy (git safe.directory scoped to the worktree)"
+
+# A6 rollback marks the commit failed and is not retried.
+T2="$(new_commit feature2)"
+before="$(calls)"
+out="$(STUB_RESULT=IMMUTABLE_RELEASE_DEPLOY_ROLLED_BACK run)"
+[[ "$out" == *outcome=failed* && -e "$TMP/state/failed-$T2" ]] || fail "A6 rollback: $out"
+out="$(run)"
+[[ "$out" == *SKIP_FAILED_COMMIT* && "$(calls)" == $((before + 1)) ]] || fail "A6 should not retry: $out"
+[[ "$(notifies 'Deploy fallido')" == 1 ]] || fail "A6 failure not notified"
+pass "A6 rollback is not retried and is notified"
+
+# A7 a newer commit after a failure is attempted again.
+T3="$(new_commit fix)"
+out="$(run)"
+[[ "$out" == *outcome=deployed* ]] || fail "A7 newer commit: $out"
+set_current "$T3"
+pass "A7 newer commit after failure deploys"
+
+# A8 dirty worktree blocks without deploying.
+T4="$(new_commit feature4)"
+before="$(calls)"
+printf 'x\n' > "$TMP/worktree/untracked.txt"
+out="$(run)"
+[[ "$out" == *BLOCKED_WORKTREE_NOT_CLEAN* && "$(calls)" == "$before" ]] || fail "A8 dirty: $out"
+rm -f "$TMP/worktree/untracked.txt"
+pass "A8 dirty worktree blocks"
+
+# A9 concurrent run is skipped.
+exec 8>"$TMP/lock"
+flock -n 8
+out="$(run)"
+[[ "$out" == *SKIP_ALREADY_RUNNING* ]] || fail "A9 lock: $out"
+exec 8>&-
+pass "A9 concurrent run skipped"
+
+# A10 unknown deploy output is a failure, never a success.
+out="$(STUB_RESULT=SOMETHING_NEW run)"
+[[ "$out" == *outcome=failed* && -e "$TMP/state/failed-$T4" ]] || fail "A10 unknown: $out"
+pass "A10 unknown result fails closed"
+
+# A11 retryable results back off between attempts.
+T5="$(new_commit feature5)"
+before="$(calls)"
+out="$(STUB_RESULT=BLOCKED_PRE_CUTOVER AUTO_DEPLOY_BACKOFF_BASE_SECONDS=3600 run)"
+[[ "$out" == *outcome=retry* ]] || fail "A11 first attempt: $out"
+out="$(STUB_RESULT=BLOCKED_PRE_CUTOVER AUTO_DEPLOY_BACKOFF_BASE_SECONDS=3600 run)"
+[[ "$out" == *BACKOFF*attempts=1* && "$(calls)" == $((before + 1)) ]] || fail "A11 backoff: $out"
+pass "A11 retry backs off"
+
+# A12 pre-cutover failures retry a bounded number of times, then stop.
+T6="$(new_commit feature6)"
+for i in 1 2; do
+  out="$(STUB_RESULT=DEPLOY_FAILED_BEFORE_CUTOVER run)"
+  [[ "$out" == *outcome=retry* && ! -e "$TMP/state/failed-$T6" ]] || fail "A12 attempt $i: $out"
+done
+out="$(STUB_RESULT=DEPLOY_FAILED_BEFORE_CUTOVER run)"
+[[ "$out" == *outcome=failed* && -e "$TMP/state/failed-$T6" ]] || fail "A12 third attempt: $out"
+pass "A12 pre-cutover failure retried 3 times then stops"
+
+# A13 a failed notification is retried on the next run.
+T7="$(new_commit feature7)"
+positions '[{"id": "long_Y"}]'
+touch "$NOTIFY_FAIL"
+run >/dev/null
+[[ ! -e "$TMP/state/notified-waiting-$T7" ]] || fail "A13 marker written despite failed send"
+rm -f "$NOTIFY_FAIL"
+run >/dev/null
+[[ -e "$TMP/state/notified-waiting-$T7" && "$(notifies 'Deploy pendiente')" == 2 ]] || fail "A13 notification not retried"
+pass "A13 failed notification is retried"
+
+printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

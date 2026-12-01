@@ -32,8 +32,8 @@ Severidad:
 
 | ID | Severidad | Estado | Tema |
 |---|---|---|---|
-| F-01 | Crítica | RESUELTO (PR pendiente de merge) | Guardian SHORT crashea al imprimir la alerta de SL |
-| F-02 | Crítica | RESUELTO (PR pendiente de merge) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
+| F-01 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT crashea al imprimir la alerta de SL |
+| F-02 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
 | F-03 | Crítica | ABIERTO | Órdenes MARKET de entrada pueden duplicarse ante timeout |
 | F-04 | Alta | ABIERTO | En pausa, el ciclo no gestiona posiciones abiertas |
 | F-05 | Alta | ABIERTO | Una posición recién abierta puede no guardarse en `state.json` |
@@ -43,7 +43,7 @@ Severidad:
 | F-09 | Media | ABIERTO | Carrera en el lock: un lock vacío se considera stale y se borra |
 | F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
 | F-11 | Media | ABIERTO | Tests que llaman a Binance real |
-| F-12 | Media | ABIERTO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
+| F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
 | F-13 | Baja | ABIERTO | Tests dependientes del orden de importación y con `sleep` reales |
 | F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
 | F-15 | Baja | ABIERTO | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
@@ -62,7 +62,7 @@ Severidad:
 
 ## F-01 — Guardian SHORT crashea al imprimir la alerta de SL
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #1](https://github.com/matias98vega/BinanceBot/pull/1); deploy pendiente)
 - **Archivo:** `trading/sl_guardian.py:134` (en `143bb1c`)
 
 **Problema.** El mensaje de alerta tenía el emoji 🛡️ escrito como par surrogate
@@ -95,7 +95,7 @@ no hay `sl_order_id`.
 
 ## F-02 — Guardian SHORT da por cerrada una posición cuyo cierre falló
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #1](https://github.com/matias98vega/BinanceBot/pull/1); deploy pendiente)
 - **Archivo:** `trading/sl_guardian.py`, `_close_fut_market` y su llamador.
 
 **Problema.** Si el POST del MARKET BUY `reduceOnly` fallaba (timeout, error
@@ -288,6 +288,11 @@ sea un comentario, bloquea el deploy mientras haya LONGs abiertos.
 no requiera editar hashes a mano, o documentar el procedimiento "deploy solo con
 exposición cero".
 
+**Mitigación (2026-12-01).** `binancebot-auto-deploy` (`docs/AUTO_DEPLOY.md`)
+espera solo a que no haya posiciones abiertas y despliega sin intervención
+manual, así que ya no hace falta vigilar el momento. El acoplamiento de fondo
+sigue pendiente: hoy no se puede desplegar con posiciones abiertas.
+
 ## F-13 — Tests dependientes del orden y con `sleep` reales
 
 - **Severidad:** Baja · **Estado:** ABIERTO
@@ -405,3 +410,5 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | Fecha | IDs | PR/commit | Resumen |
 |---|---|---|---|
 | 2026-12-01 | F-01, F-02 | [PR #1](https://github.com/matias98vega/BinanceBot/pull/1) | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |
+| 2026-12-01 | — | [PR #2](https://github.com/matias98vega/BinanceBot/pull/2), [PR #3](https://github.com/matias98vega/BinanceBot/pull/3) | Trabajo de Codex que estaba solo en el VPS, rescatado e integrado |
+| 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |

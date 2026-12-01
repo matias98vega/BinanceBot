@@ -37,6 +37,9 @@ dashboard/*.log
 # OpenClaw internos
 .openclaw/
 
+# Configuración local de agentes (no debe ensuciar el working tree del VPS)
+.claude/
+
 # Memoria personal
 MEMORY.md
 memory/
