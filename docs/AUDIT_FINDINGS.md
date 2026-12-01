@@ -353,4 +353,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 
 | Fecha | IDs | PR/commit | Resumen |
 |---|---|---|---|
-| 2026-12-01 | F-01, F-02 | rama `claude/wonderful-cori-58gdct` | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |
+| 2026-12-01 | F-01, F-02 | [PR #1](https://github.com/matias98vega/BinanceBot/pull/1) | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |
