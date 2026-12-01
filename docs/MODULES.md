@@ -282,11 +282,13 @@ Guia de alto nivel de los modulos principales.
 
 **Proposito:** salud local sin tocar Binance.
 
-**Responsabilidades:** validar `state.json`, lock, edades de archivos, analytics open trades y alineacion basica.
+**Responsabilidades:** validar `state.json`, lock, edades de archivos, analytics open trades y alineacion basica. Las reconciliaciones Spot terminales se informan por separado y no se confunden con posiciones activas faltantes.
 
 **Consume:** archivos locales y config read-only.
 
 **Lo usan:** manual, `preflight_check.py`.
+
+No envía Telegram por defecto. La notificación externa requiere `--notify` explícito.
 
 ## `dashboard/app.py`
 

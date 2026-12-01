@@ -18,6 +18,7 @@ sys.path.insert(0, TRADING_DIR)
 from config_loader import load_config  # noqa: E402
 import capital_manager  # noqa: E402
 import decision_timeline  # noqa: E402
+import health_alignment  # noqa: E402
 import insights_engine  # noqa: E402
 import trade_inspector  # noqa: E402
 
@@ -265,9 +266,13 @@ def _health_payload():
     positions = state.get('positions') if isinstance(state.get('positions'), list) else []
     trades, corrupt_trades = _merged_trades()
     snapshots, corrupt_snapshots = _read_jsonl(CONFIG.decision_snapshots_file)
-    state_ids = {p.get('id') for p in positions if isinstance(p, dict) and p.get('id')}
-    open_ids = {t.get('trade_id') for t in trades.values() if t.get('status') == 'OPEN' and t.get('trade_id')}
-    aligned = not (state_ids - open_ids) and not (open_ids - state_ids)
+    open_trades = [trade for trade in trades.values() if trade.get('status') == 'OPEN']
+    alignment = health_alignment.classify_trade_state_alignment(
+        open_trades,
+        positions,
+        state.get('spot_position_reconciliations'),
+    )
+    aligned = not alignment['state_missing_in_analytics'] and not alignment['analytics_missing_in_state']
     observability = 'OK'
     if corrupt_trades or corrupt_snapshots:
         observability = 'ERROR'
@@ -278,6 +283,8 @@ def _health_payload():
         'observability': observability,
         'json_corrupt_lines': corrupt_trades + corrupt_snapshots,
         'state_alignment': aligned,
+        'terminal_spot_reconciled_open_trades': len(alignment['terminal_spot_reconciled']),
+        'unexplained_analytics_open_trades': len(alignment['analytics_missing_in_state']),
         'last_error': _last_error(),
     }
 

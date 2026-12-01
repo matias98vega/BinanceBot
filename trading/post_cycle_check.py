@@ -5,6 +5,7 @@ import json
 import os
 from datetime import datetime, timezone
 from config_loader import load_config
+import health_alignment
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -58,18 +59,6 @@ def _load_state():
     return data if isinstance(data, dict) else {}
 
 
-def _state_positions_count():
-    positions = _load_state().get('positions', [])
-    return len(positions) if isinstance(positions, list) else 0
-
-
-def _state_position_ids():
-    positions = _load_state().get('positions', [])
-    if not isinstance(positions, list):
-        return set()
-    return {p.get('id') for p in positions if isinstance(p, dict) and p.get('id')}
-
-
 def _merged_open_trades(records):
     merged = {}
     for record in records:
@@ -84,8 +73,13 @@ def _current_metrics():
     trade_stats = _jsonl_stats(TRADE_ANALYTICS)
     snapshot_stats = _jsonl_stats(DECISION_SNAPSHOTS)
     open_trades = _merged_open_trades(trade_stats['records'])
-    state_ids = _state_position_ids()
-    analytics_ids = {t.get('trade_id') for t in open_trades if t.get('trade_id')}
+    state = _load_state()
+    positions = state.get('positions', []) if isinstance(state.get('positions'), list) else []
+    alignment = health_alignment.classify_trade_state_alignment(
+        open_trades,
+        positions,
+        state.get('spot_position_reconciliations'),
+    )
     last_snapshot = snapshot_stats['records'][-1] if snapshot_stats['records'] else {}
     candidates = last_snapshot.get('candidates') if isinstance(last_snapshot, dict) else []
     if not isinstance(candidates, list):
@@ -105,7 +99,7 @@ def _current_metrics():
         'decision_lines': snapshot_stats['line_count'],
         'trade_size_bytes': _file_size(TRADE_ANALYTICS),
         'decision_size_bytes': _file_size(DECISION_SNAPSHOTS),
-        'state_open_positions': _state_positions_count(),
+        'state_open_positions': len(positions),
         'analytics_open_trades': len(open_trades),
         'trade_corrupt_lines': trade_stats['corrupt_lines'],
         'decision_corrupt_lines': snapshot_stats['corrupt_lines'],
@@ -114,8 +108,9 @@ def _current_metrics():
         'last_snapshot_accepted': decision_counts['accepted'],
         'last_snapshot_rejected': decision_counts['rejected'],
         'last_snapshot_skipped': decision_counts['skipped'],
-        'state_missing_in_analytics': sorted(state_ids - analytics_ids),
-        'analytics_missing_in_state': sorted(analytics_ids - state_ids),
+        'state_missing_in_analytics': sorted(alignment['state_missing_in_analytics']),
+        'analytics_missing_in_state': sorted(alignment['analytics_missing_in_state']),
+        'terminal_spot_reconciled': sorted(alignment['terminal_spot_reconciled']),
     }
 
 
@@ -184,6 +179,7 @@ def _print_report(metrics, baseline=None):
     print(f'- last snapshot rejected: {metrics["last_snapshot_rejected"]}')
     print(f'- last snapshot skipped: {metrics["last_snapshot_skipped"]}')
     print(f'- analytics OPEN trades: {metrics["analytics_open_trades"]}')
+    print(f'- terminal Spot reconciliations for historical OPEN trades: {len(metrics["terminal_spot_reconciled"])}')
     print(f'- state open positions: {metrics["state_open_positions"]}')
     print(f'- state analytics aligned: {aligned}')
     print(f'- new corrupt JSONL lines: {new_corrupt}')

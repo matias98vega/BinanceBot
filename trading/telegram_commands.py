@@ -16,6 +16,7 @@ import capital_manager
 import bot_state as bot_state_module
 import analytics_engine
 import decision_timeline
+import health_alignment
 import futures_reconciliation
 import futures_recovery
 import insights_engine
@@ -868,8 +869,11 @@ def _health_summary():
     trades, corrupt_trades = _merged_trades()
     snapshots, corrupt_snapshots = _read_jsonl(CONFIG.decision_snapshots_file)
     open_trades = [t for t in trades.values() if t.get('status') == 'OPEN']
-    state_ids = {p.get('id') for p in positions if isinstance(p, dict) and p.get('id')}
-    analytics_ids = {t.get('trade_id') for t in open_trades if t.get('trade_id')}
+    alignment = health_alignment.classify_trade_state_alignment(
+        open_trades,
+        positions,
+        state.get('spot_position_reconciliations'),
+    )
 
     warnings = []
     errors = []
@@ -881,9 +885,9 @@ def _health_summary():
         errors.append('decision_snapshots.jsonl missing')
     if corrupt_trades or corrupt_snapshots:
         errors.append(f'corrupt JSONL lines: {corrupt_trades + corrupt_snapshots}')
-    if state_ids - analytics_ids:
+    if alignment['state_missing_in_analytics']:
         warnings.append('state positions missing in analytics')
-    if analytics_ids - state_ids:
+    if alignment['analytics_missing_in_state']:
         warnings.append('analytics OPEN trades missing in state')
     if any(isinstance(s, dict) and s.get('candidates') == [] for s in snapshots[-5:]):
         warnings.append('recent snapshots without candidates')
