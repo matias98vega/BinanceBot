@@ -229,8 +229,8 @@ VERSION_HISTORY = [
             'Recovery-pending Spot LONGs defer lifecycle, Guardian and preventive closes until origin-specific reconciliation',
         ],
         'known_bugs': [
-            'Guardian SHORT software SL fallback raised UnicodeEncodeError before closing (audit F-01)',
-            'A failed Guardian SHORT close dropped the position and cancelled its TP/SL (audit F-02)',
+            'Guardian SHORT software SL fallback raised UnicodeEncodeError before closing; also present in earlier versions (audit F-01)',
+            'A failed Guardian SHORT close dropped the position and cancelled its TP/SL; also present in earlier versions (audit F-02)',
         ],
         'limitations': [
             'Applies only to future Spot LONG execution and management; historical trades are immutable',
@@ -251,8 +251,8 @@ VERSION_HISTORY = [
         'ended_at': None,
         'capabilities': [
             'Guardian SHORT software stop-loss alerts are valid UTF-8 and the reduceOnly MARKET close is attempted',
-            'A Guardian SHORT close is booked only after Binance accepts the close order',
-            'A failed Guardian SHORT close keeps the position, its TP and native SL, and retries on the next run',
+            'A Guardian SHORT close is booked only after the order lookup confirms it FILLED for the full quantity',
+            'A failed, expired, partial or unconfirmed Guardian SHORT close keeps the position, its TP and native SL',
         ],
         'known_bugs': [],
         'limitations': [

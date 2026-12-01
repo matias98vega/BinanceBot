@@ -12,7 +12,6 @@ F-01 and F-02):
 
 import ast
 import contextlib
-import glob
 import io
 import json
 import os
@@ -33,11 +32,14 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 class OfflineFuturesClient:
     """Minimal Futures client double; it never touches the network."""
 
-    def __init__(self, price=110.0, position_amt='-1.0', close_error=None, fill_lookup_error=None):
+    def __init__(self, price=110.0, position_amt='-1.0', close_error=None, fill_lookup_error=None,
+                 order_status='FILLED', executed_qty='1.0'):
         self.price = price
         self.position_amt = position_amt
         self.close_error = close_error
         self.fill_lookup_error = fill_lookup_error
+        self.order_status = order_status
+        self.executed_qty = executed_qty
         self.calls = []
 
     def get_fut_price(self, symbol):
@@ -54,7 +56,8 @@ class OfflineFuturesClient:
         if method == 'GET' and path == '/fapi/v1/order':
             if self.fill_lookup_error is not None:
                 raise self.fill_lookup_error
-            return {'orderId': 9001, 'avgPrice': '110.0'}
+            return {'orderId': 9001, 'avgPrice': '110.0', 'status': self.order_status,
+                    'executedQty': self.executed_qty}
         if method == 'DELETE':
             return {}
         raise AssertionError(f'unexpected call {method} {path}')
@@ -135,14 +138,58 @@ class GuardianShortCloseTests(unittest.TestCase):
         self.assertNotIn('guardian_close', events)
         self.assertIn('cierre no confirmado', output)
 
-    def test_accepted_close_with_failed_fill_lookup_uses_estimated_pnl(self):
-        client = OfflineFuturesClient(fill_lookup_error=TimeoutError('simulated lookup failure'))
-        saved, events, _ = self._run_guardian(client, _short_state())
+    def _assert_position_and_protections_kept(self, client, state, saved, events):
+        final = saved[-1] if saved else state
+        self.assertEqual([p['id'] for p in final['positions']], ['short_ETHUSDT_1'])
+        self.assertEqual(final['total_pnl_usdt'], 0.0)
+        self.assertEqual(final['trade_count'], 0)
+        self.assertEqual(client.deletes(), [])
+        self.assertIn('guardian_close_failed', events)
+        self.assertNotIn('guardian_close', events)
 
-        final = saved[-1]
-        self.assertEqual(final['positions'], [])
+    def test_confirmed_close_books_pnl_from_fill(self):
+        client = OfflineFuturesClient()
+        saved, _, _ = self._run_guardian(client, _short_state())
+
         expected = round((100.0 - 110.0) * 1.0 * (1 - sl_guardian.config.FUTURES_FEE_RATE * 2), 4)
-        self.assertEqual(final['total_pnl_usdt'], expected)
+        self.assertEqual(saved[-1]['total_pnl_usdt'], expected)
+
+    def test_unconfirmed_fill_lookup_keeps_position_and_protections(self):
+        client = OfflineFuturesClient(fill_lookup_error=TimeoutError('simulated lookup failure'))
+        state = _short_state()
+        saved, events, _ = self._run_guardian(client, state)
+
+        self._assert_position_and_protections_kept(client, state, saved, events)
+
+    def test_accepted_but_expired_order_keeps_position_and_protections(self):
+        client = OfflineFuturesClient(order_status='EXPIRED', executed_qty='0')
+        state = _short_state()
+        saved, events, _ = self._run_guardian(client, state)
+
+        self._assert_position_and_protections_kept(client, state, saved, events)
+
+    def test_partially_filled_close_keeps_position_and_protections(self):
+        client = OfflineFuturesClient(order_status='PARTIALLY_FILLED', executed_qty='0.4')
+        state = _short_state()
+        saved, events, _ = self._run_guardian(client, state)
+
+        self._assert_position_and_protections_kept(client, state, saved, events)
+
+    def test_close_helper_statuses(self):
+        cases = (
+            (OfflineFuturesClient(), 'closed'),
+            (OfflineFuturesClient(order_status='EXPIRED', executed_qty='0'), 'failed'),
+            (OfflineFuturesClient(order_status='NEW', executed_qty='0'), 'unconfirmed'),
+            (OfflineFuturesClient(fill_lookup_error=TimeoutError('lookup')), 'unconfirmed'),
+        )
+        for client, expected in cases:
+            with patch.object(sl_guardian, 'BINANCE', client), \
+                 patch.object(sl_guardian.time, 'sleep'), \
+                 patch('utils.send_alert'), \
+                 patch('decision_timeline.record_guardian_event'):
+                status, pnl = sl_guardian._close_fut_market('ETHUSDT', 1.0, 100.0, 110.0)
+            self.assertEqual(status, expected)
+            self.assertEqual(pnl is None, expected != 'closed')
 
     def test_close_helper_reports_failure_without_pnl(self):
         client = OfflineFuturesClient(close_error=TimeoutError('simulated close failure'))
@@ -153,15 +200,19 @@ class GuardianShortCloseTests(unittest.TestCase):
 class SourceStringLiteralTests(unittest.TestCase):
     def test_runtime_string_literals_have_no_lone_surrogates(self):
         offenders = []
-        patterns = [os.path.join(TRADING_DIR, '*.py'), os.path.join(TRADING_DIR, 'orchestration', '*.py')]
-        for pattern in patterns:
-            for path in sorted(glob.glob(pattern)):
-                with open(path, encoding='utf-8-sig') as handle:
-                    tree = ast.parse(handle.read(), filename=path)
-                for node in ast.walk(tree):
-                    if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                            and any(0xD800 <= ord(ch) <= 0xDFFF for ch in node.value)):
-                        offenders.append(f'{os.path.relpath(path, TRADING_DIR)}:{node.lineno}')
+        repo_root = os.path.dirname(TRADING_DIR)
+        skip_dirs = {'.git', '.venv', 'venv', 'env', '__pycache__', 'node_modules'}
+        paths = []
+        for root, dirs, files in os.walk(repo_root):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            paths.extend(os.path.join(root, name) for name in files if name.endswith('.py'))
+        for path in sorted(paths):
+            with open(path, encoding='utf-8-sig') as handle:
+                tree = ast.parse(handle.read(), filename=path)
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and any(0xD800 <= ord(ch) <= 0xDFFF for ch in node.value)):
+                    offenders.append(f'{os.path.relpath(path, repo_root)}:{node.lineno}')
         self.assertEqual(offenders, [], 'lone surrogates cannot be encoded as UTF-8')
 
 

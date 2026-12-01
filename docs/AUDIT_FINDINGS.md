@@ -50,6 +50,9 @@ Severidad:
 | F-16 | Baja | ABIERTO | Deriva documental de versiones |
 | F-17 | Baja | ABIERTO | Comentarios con encoding deteriorado (mojibake) |
 | F-18 | Baja | ABIERTO | `blacklist_dynamic.json` versionado y con escritura no atómica |
+| F-19 | Crítica | ABIERTO | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
+| F-20 | Media | ABIERTO | Un error transitorio borra `sl_order_id` del estado |
+| F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -82,7 +85,8 @@ no hay `sl_order_id`.
 - **Cómo:** cambio de una línea en `sl_guardian.py`.
 - **Prevención:** `trading/test_guardian_short_close.py` incluye un test que
   recorre todos los literales de `trading/*.py` y `trading/orchestration/*.py`
-  y falla si alguno contiene surrogates sueltos. Otro test ejecuta el Guardian
+  y falla si alguno contiene surrogates sueltos (luego ampliado a todo el
+  repositorio). Otro test ejecuta el Guardian
   con un stdout UTF-8 estricto.
 - **Lección:** algunas herramientas de edición asistida escriben emojis como
   escapes `\uXXXX\uXXXX`, y esto se repitió durante la corrección misma (el test
@@ -109,9 +113,15 @@ posición, se cancelaron las órdenes 111 y 222 y se contabilizaron -9.99 USDT.
 ### Resolución
 
 - **Qué:** `_close_fut_market` devuelve `(status, pnl)`. El status es `'closed'`
-  solo si Binance aceptó la orden, y `('failed', None)` ante cualquier error del
-  POST. Si el POST fue aceptado pero falla la consulta del precio de fill, se
-  usa el PnL estimado (comportamiento previo para ese caso).
+  solo si la consulta de la orden confirma `FILLED` por la cantidad completa, y
+  en ese caso el PnL usa el precio y la cantidad ejecutados. Devuelve `'failed'`
+  si el POST falla o la orden termina sin ejecutarse (`EXPIRED`, `CANCELED`,
+  `REJECTED`), y `'unconfirmed'` si no se pudo confirmar (consulta fallida,
+  `NEW` o ejecución parcial).
+- **Revisión independiente:** la primera versión aceptaba como cerrada
+  cualquier orden aceptada por Binance. La revisión lo detectó, porque una
+  orden aceptada puede expirar o ejecutarse a medias, y se endureció la
+  confirmación antes del merge.
 - **Por qué:** un cierre no confirmado nunca debe borrar estado ni protecciones.
   Este es el mismo contrato que ya usa la rama LONG (`_close_spot_market`).
 - **Cómo:** ante `failed`, el Guardian conserva la posición y sus órdenes TP/SL,
@@ -119,8 +129,8 @@ posición, se cancelaron las órdenes 111 y 222 y se contabilizaron -9.99 USDT.
   ejecución. Un POST ambiguo que sí se ejecutó se detecta en la siguiente
   corrida vía `positionRisk` (rama "SL nativo ya cerró"), y `reduceOnly` impide
   abrir un LONG por un reintento.
-- **Prevención:** tests offline de cierre confirmado, cierre fallido, fallo
-  solo en la consulta de fill y contrato del helper.
+- **Prevención:** tests offline de cierre confirmado, POST fallido, orden
+  expirada, ejecución parcial, consulta fallida y contrato del helper.
 - **Versionado:** "Guardian close policy" es un cambio conductual según
   `VERSIONING_POLICY.md`, así que se abrió `v1.8-guardian-short-close-fix`
   (capability `guardian-short-close-confirmation-v1`). Los trades abiertos
@@ -331,6 +341,46 @@ decodificado (`â”€â”€`, `âœ…`), por ejemplo en `cycle_runner.py` y
 
 **Problema.** Es un archivo runtime mutable, pero está versionado en git (no
 está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
+
+## F-19 — `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló
+
+- **Severidad:** Crítica · **Estado:** ABIERTO · **Requiere autorización** (SL/órdenes)
+- **Archivo:** `trading/shorts.py:553` (`_close_short_market`), llamado desde
+  `manage_short` (SL por software y salidas por estancamiento).
+- **Origen:** revisión independiente del PR #1.
+
+**Problema.** Es el mismo defecto que F-02, pero en el ciclo principal.
+`_close_short_market` traga cualquier excepción y devuelve un PnL estimado;
+`manage_short` devuelve `closed_sl`/`closed_manual`, `handle_close` borra la
+posición y `_cancel_tp` cancela el TP.
+
+**Corrección propuesta.** Reutilizar el contrato `(status, pnl)` con
+confirmación `FILLED` de F-02 y conservar la posición si el cierre no se
+confirma.
+
+## F-20 — Un error transitorio borra `sl_order_id` del estado
+
+- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (SL)
+- **Archivo:** `trading/shorts.py:436` (`manage_short`).
+- **Origen:** revisión independiente del PR #1.
+
+**Problema.** Si falla la consulta `GET /fapi/v1/order` del SL nativo, el código
+pone `sl_order_id = ''` aunque el STOP_MARKET siga activo. Se pierde el id para
+cancelarlo, y un stop huérfano podría cerrar un SHORT nuevo en el mismo símbolo.
+
+**Corrección propuesta.** Limpiar el id solo ante un estado terminal confirmado
+(`CANCELED`, `EXPIRED`, `FILLED`), nunca ante errores de transporte.
+
+## F-21 — Guardian repite alertas mientras un cierre sigue fallando
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Archivo:** `trading/sl_guardian.py` (alerta "GUARDIAN SL SHORT … cerrando").
+
+**Problema.** Tras un cierre fallido, la posición se conserva y cada corrida del
+Guardian (cada 1 minuto) vuelve a alertar. El antispam de Telegram usa el texto
+exacto del mensaje, y este incluye el precio, así que no deduplica.
+
+**Corrección propuesta.** Usar `event_key` estable por posición en `send_alert`.
 
 ---
 

@@ -86,7 +86,7 @@ CAPABILITIES = (
                 ('v1.8-guardian-short-close-fix',),
                 predecessor='spot-quantity-serialization-v1',
                 affects_execution=True, affects_trade_management=True, affects_observability=True,
-                notes='Guardian SHORT software SL alerts are UTF-8 safe and a close is booked only after Binance accepts the reduceOnly MARKET order; a failed close keeps the position and its TP/SL. Strategy, sizing, LONG Guardian and preventive exits are unchanged.'),
+                notes='Guardian SHORT software SL alerts are UTF-8 safe and a close is booked only after the reduceOnly MARKET order is confirmed FILLED; a failed, expired, partial or unconfirmed close keeps the position and its TP/SL. Strategy, sizing, LONG Guardian and preventive exits are unchanged.'),
     _capability('version-metrics-v1', 'Trade metrics by opening version', 'DEPLOYED', '2026-07-20T19:00:34Z',
                 '4566c32', affects_observability=True),
     _capability('accounting-v2', 'Capital ledger schema v2 and bootstrap accounting', 'DEPLOYED',

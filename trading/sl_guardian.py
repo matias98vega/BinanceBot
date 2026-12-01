@@ -343,12 +343,21 @@ def _close_spot_market(symbol, qty, price_now):
         return 'failed', 0.0
 
 
+_FUTURES_TERMINAL_UNFILLED = {'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH'}
+_CLOSE_CONFIRM_ATTEMPTS = 3
+
+
 def _close_fut_market(symbol, qty, entry, price_now):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
 
-    status is 'closed' only when Binance accepted the order. Any failure returns
-    ('failed', None) so the caller keeps the position and its TP/SL protections
-    instead of booking an estimated PnL for a close that did not happen.
+    status is 'closed' only when the order lookup confirms it FILLED for the
+    full quantity. Every other outcome keeps the position and its TP/SL
+    protections instead of booking PnL for a close that may not have happened:
+
+    - 'failed': the POST was not accepted, or the order ended unfilled;
+    - 'unconfirmed': the order was accepted but its fill could not be confirmed
+      (lookup errors, still NEW, or partially filled). The next cycle or
+      Guardian run re-checks the real position through positionRisk.
     """
     try:
         order = BINANCE.fut_signed('POST', '/fapi/v1/order', {
@@ -358,7 +367,7 @@ def _close_fut_market(symbol, qty, entry, price_now):
     except Exception as e:
         utils.send_alert(f'🚨 Guardian no pudo cerrar CORTO {symbol}: {e}')
         return 'failed', None
-    estimated_pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+    order_id = order.get('orderId') if isinstance(order, dict) else None
     try:
         decision_timeline.record_guardian_event(
             'guardian_futures_buy',
@@ -366,19 +375,41 @@ def _close_fut_market(symbol, qty, entry, price_now):
             'SHORT',
             f'Guardian futures close order sent for {symbol}',
             level='WARNING',
-            details={'order_id': order.get('orderId'), 'quantity': qty},
+            details={'order_id': order_id, 'quantity': qty},
         )
-        time.sleep(2)
-        d = BINANCE.fut_signed('GET', '/fapi/v1/order', {
-            'symbol': symbol, 'orderId': order['orderId']
-        })
-        fill = float(d.get('avgPrice', price_now))
-        if fill == 0:
-            fill = price_now
-        return 'closed', (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
     except Exception:
-        # The close order was accepted; only the fill-price lookup failed.
-        return 'closed', estimated_pnl
+        pass
+
+    last_status = None
+    for attempt in range(_CLOSE_CONFIRM_ATTEMPTS):
+        time.sleep(2 if attempt == 0 else 1)
+        try:
+            d = BINANCE.fut_signed('GET', '/fapi/v1/order', {
+                'symbol': symbol, 'orderId': order_id,
+            })
+        except Exception:
+            continue
+        last_status = str(d.get('status') or '').upper()
+        try:
+            executed = float(d.get('executedQty') or 0)
+        except (TypeError, ValueError):
+            executed = 0.0
+        if last_status == 'FILLED' and executed > 0 and executed >= float(qty) * (1 - 1e-9):
+            try:
+                fill = float(d.get('avgPrice') or 0)
+            except (TypeError, ValueError):
+                fill = 0.0
+            if fill <= 0:
+                fill = price_now
+            return 'closed', (entry - fill) * executed * (1 - config.FUTURES_FEE_RATE * 2)
+        if last_status in _FUTURES_TERMINAL_UNFILLED and executed <= 0:
+            utils.send_alert(f'🚨 Guardian: cierre CORTO {symbol} no ejecutado (status {last_status})')
+            return 'failed', None
+    utils.send_alert(
+        f'🚨 Guardian: cierre CORTO {symbol} sin confirmar (status {last_status or "desconocido"}); '
+        'posición conservada hasta reconciliar'
+    )
+    return 'unconfirmed', None
 
 
 if __name__ == '__main__':
