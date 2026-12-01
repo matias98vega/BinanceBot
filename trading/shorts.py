@@ -404,23 +404,19 @@ def manage_short(pos, state):
     # acá y se retorna 'closed_sl'. _handle_close() agrega cooldown y limpia el state.
     # El guardian (sl_guardian.py) también lo detecta por positionAmt==0 y solo limpia el TP.
     # No hay doble-cierre porque manage_short sale por este bloque antes de llegar al check de SL.
-    try:
-        positions = BINANCE.fut_signed('GET', '/fapi/v2/positionRisk', {'symbol': sym})
-        pos_amt = next((abs(float(p['positionAmt'])) for p in positions
-                        if float(p.get('positionAmt', 0)) < 0), 0.0)
-
-        if pos_amt == 0:
-            # Posición cerrada (TP ejecutado o liquidada)
-            pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
-            # The position is gone: cancel whichever protection is still live
-            # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
-            _cancel_short_protections(pos)
-            if price_now < entry:
-                return 'closed_tp', price_now, pnl
-            else:
-                return 'closed_sl', price_now, abs(pnl) * -1
-    except Exception:
-        pass
+    # A SHORT counts as gone only with positive evidence: two reads that both
+    # return a row for this symbol with no short amount. An empty or malformed
+    # response is unknown, never "flat" (it would cancel live protections).
+    if _short_position_confirmed_flat(sym):
+        # Posición cerrada (TP ejecutado o liquidada)
+        pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+        # The position is gone: cancel whichever protection is still live
+        # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
+        _cancel_short_protections(pos)
+        if price_now < entry:
+            return 'closed_tp', price_now, pnl
+        else:
+            return 'closed_sl', price_now, abs(pnl) * -1
 
     # SL check: guardian software actúa siempre que no haya SL nativo válido en el exchange.
     # Si hay sl_order_id registrado, verificamos que la orden siga activa.
@@ -556,6 +552,40 @@ def _replace_native_sl(symbol, old_order_id, new_sl_price, qty):
 def _update_native_sl(symbol, order_id, new_sl_price, qty):
     """Alias eliminado — usar _replace_native_sl directamente."""
     pass  # mantenido solo por compatibilidad; la lógica vive en _replace_native_sl
+
+
+def _short_position_amount(symbol):
+    """Return the open SHORT size for symbol, or None when the read is not usable.
+
+    None covers request errors, empty responses and responses without a row for
+    the symbol; 0.0 is returned only when such a row exists and holds no short.
+    """
+    try:
+        rows = BINANCE.fut_signed('GET', '/fapi/v2/positionRisk', {'symbol': symbol})
+    except Exception:
+        return None
+    if not isinstance(rows, list):
+        return None
+    amounts = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get('symbol') not in (None, symbol):
+            continue
+        try:
+            amounts.append(float(row.get('positionAmt')))
+        except (TypeError, ValueError):
+            return None
+    if not amounts:
+        return None
+    return max((abs(a) for a in amounts if a < 0), default=0.0)
+
+
+def _short_position_confirmed_flat(symbol):
+    """True only when two consecutive usable reads show no SHORT for symbol."""
+    first = _short_position_amount(symbol)
+    if first != 0.0:
+        return False
+    time.sleep(1)
+    return _short_position_amount(symbol) == 0.0
 
 
 def _close_short_market(symbol, qty, entry, price_now):

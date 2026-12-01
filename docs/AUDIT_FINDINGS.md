@@ -53,6 +53,7 @@ Severidad:
 | F-19 | Crítica | RESUELTO (PR pendiente de merge) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
 | F-20 | Media | RESUELTO (PR pendiente de merge) | Un error transitorio borra `sl_order_id` del estado |
 | F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
+| F-22 | Baja | ABIERTO | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -372,10 +373,14 @@ posición y `_cancel_tp` cancela el TP.
   cancelaba el TP y el STOP_MARKET nativo quedaba huérfano, con riesgo de
   cerrar un SHORT futuro del mismo símbolo. Ahora se cancelan ambas
   protecciones.
+- **Revisión independiente:** detectó que, al cancelar también el SL nativo,
+  una respuesta vacía o momentánea de `positionRisk` dejaría sin protección un
+  short vivo. Ahora una posición cuenta como cerrada solo si dos lecturas
+  consecutivas traen una fila del símbolo sin cantidad short.
 - **Prevención:** `trading/test_short_cycle_close.py`, con cierre confirmado,
-  fallido, expirado, parcial y `NEW`, posición ya cerrada en el exchange y
-  contrato del módulo compartido. 6 de esos tests fallaban con el código
-  anterior.
+  fallido, expirado, parcial y `NEW`, posición ya cerrada en el exchange,
+  respuesta vacía, una sola lectura en cero y contrato del módulo compartido.
+  6 de esos tests fallaban con el código anterior.
 - **Versionado:** se incluye en `v1.8-guardian-short-close-fix`, que todavía
   no se había desplegado ni tenía trades abiertos.
 
@@ -410,6 +415,23 @@ exacto del mensaje, y este incluye el precio, así que no deduplica.
 
 **Corrección propuesta.** Usar `event_key` estable por posición en `send_alert`.
 
+## F-22 — Reintento de cierre SHORT no confirmado sin releer el tamaño real
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Archivo:** `trading/shorts.py` (salidas por estancamiento en `manage_short`).
+- **Origen:** revisión independiente del PR #5.
+
+**Problema.** Si un cierre por estancamiento queda sin confirmar (por ejemplo,
+ejecución parcial), el ciclo siguiente reenvía un MARKET `reduceOnly` por la
+cantidad local original y vuelve a alertar. `reduceOnly` impide abrir un LONG,
+pero la cantidad local queda desalineada hasta que la reconciliación o
+`positionRisk` la resuelven, y las alertas se repiten cada 2 minutos. Tampoco
+hay un test a nivel `CycleRunner` de la acción `close_failed`.
+
+**Corrección propuesta.** Releer `positionRisk` antes de reintentar y ajustar
+la cantidad; usar `event_key` estable en la alerta; agregar el test de
+`CycleRunner`.
+
 ---
 
 ## Observaciones de estrategia
@@ -435,4 +457,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | F-01, F-02 | [PR #1](https://github.com/matias98vega/BinanceBot/pull/1) | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |
 | 2026-12-01 | — | [PR #2](https://github.com/matias98vega/BinanceBot/pull/2), [PR #3](https://github.com/matias98vega/BinanceBot/pull/3) | Trabajo de Codex que estaba solo en el VPS, rescatado e integrado |
 | 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
-| 2026-12-01 | F-19, F-20 | PR pendiente | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |
+| 2026-12-01 | F-19, F-20 | [PR #5](https://github.com/matias98vega/BinanceBot/pull/5) | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |

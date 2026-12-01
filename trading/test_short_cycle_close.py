@@ -41,7 +41,10 @@ class OfflineShortClient:
         params = dict(params or {})
         self.calls.append((method, path, params))
         if method == 'GET' and path == '/fapi/v2/positionRisk':
-            return [{'symbol': params['symbol'], 'positionAmt': self.position_amt}]
+            amount = self.position_amt.pop(0) if isinstance(self.position_amt, list) else self.position_amt
+            if amount is None:
+                return []
+            return [{'symbol': params['symbol'], 'positionAmt': amount}]
         if method == 'GET' and path == '/fapi/v1/order' and params.get('orderId') == 111:
             if self.sl_lookup_error is not None:
                 raise self.sl_lookup_error
@@ -136,6 +139,22 @@ class ShortCycleCloseTests(unittest.TestCase):
 
         self.assertEqual(action, 'closed_tp')
         self.assertEqual(client.deleted_ids(), [111, 222])
+
+    def test_empty_position_response_is_not_treated_as_closed(self):
+        client = OfflineShortClient(price=89.0, position_amt=None)
+        pos = _short()
+        action, _, _ = self._manage(client, pos)
+
+        self.assertNotIn(action, ('closed_tp', 'closed_sl', 'closed_manual'))
+        self.assertEqual(client.deleted_ids(), [])
+
+    def test_single_zero_read_is_not_enough(self):
+        client = OfflineShortClient(price=89.0, position_amt=['0', '-1.0'])
+        pos = _short()
+        action, _, _ = self._manage(client, pos)
+
+        self.assertNotIn(action, ('closed_tp', 'closed_sl', 'closed_manual'))
+        self.assertEqual(client.deleted_ids(), [])
 
     def test_transient_sl_lookup_error_keeps_native_sl_id(self):
         client = OfflineShortClient(price=106.0, sl_lookup_error=TimeoutError('blip'))

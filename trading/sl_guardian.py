@@ -354,6 +354,8 @@ def _close_fut_market(symbol, qty, entry, price_now):
         BINANCE, symbol, qty, entry, price_now,
         alert=utils.send_alert, sleep=time.sleep, label='Guardian: cierre CORTO',
     )
+    if status == futures_close.FAILED:
+        return status, pnl
     try:
         decision_timeline.record_guardian_event(
             'guardian_futures_buy',
