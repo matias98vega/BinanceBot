@@ -8,5 +8,9 @@ Type=oneshot
 # Root-owned copy installed by ops/install_auto_deploy.sh; it runs the
 # worktree's ops/deploy_immutable_release.sh only when no position is open.
 ExecStart=/usr/local/sbin/binancebot-auto-deploy
-TimeoutStartSec=45min
+# Same environment as an operator's `sudo` run (root's git configuration).
+Environment=HOME=/root
+# Never kill a deploy midway: deploy_immutable_release.sh has its own bounded
+# waits and rollback, which a SIGKILL from a unit timeout would skip.
+TimeoutStartSec=infinity
 Nice=5

@@ -50,42 +50,89 @@ bot_git() {
 notify() {
   local level="$1" title="$2" message="$3"
   if [[ -n "${AUTO_DEPLOY_NOTIFY_CMD:-}" ]]; then
-    "$AUTO_DEPLOY_NOTIFY_CMD" "$level" "$title" "$message" || true
-    return 0
+    "$AUTO_DEPLOY_NOTIFY_CMD" "$level" "$title" "$message"
+    return
   fi
   local runtime python
   runtime="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
   python="${runtime}/.venv/bin/python"
   if [[ -z "$runtime" || ! -x "$python" ]]; then
     say "NOTIFY_SKIPPED no runtime python"
+    return 1
+  fi
+  # Deploy events must reach the operator even when routine Telegram alerts are
+  # disabled or filtered by level: fall back to a direct send with the same
+  # configured bot token and chat id. Exit status reports whether it was sent.
+  if as_bot env -C "$runtime" PYTHONPATH="${runtime}/trading" PYTHONDONTWRITEBYTECODE=1 \
+    "$python" -c '
+import sys, telegram_alerts as t
+level, title, message = sys.argv[1:4]
+if t.send_telegram_alert(level, title, message):
+    raise SystemExit(0)
+_, token, chat_id, _, _ = t._configured()
+ok = bool(token and chat_id) and t._send_raw(token, chat_id, t._format_alert(level, title, message))
+raise SystemExit(0 if ok else 1)
+' "$level" "$title" "$message" >/dev/null 2>&1; then
     return 0
   fi
-  as_bot env -C "$runtime" PYTHONPATH="${runtime}/trading" PYTHONDONTWRITEBYTECODE=1 \
-    "$python" -c 'import sys, telegram_alerts; telegram_alerts.send_telegram_alert(sys.argv[1], sys.argv[2], sys.argv[3])' \
-    "$level" "$title" "$message" >/dev/null 2>&1 || say "NOTIFY_FAILED ${title}"
-  return 0
+  say "NOTIFY_FAILED ${title}"
+  return 1
 }
 
-# Notify at most once per (event, commit) pair.
+# Notify at most once per (event, commit) pair; a failed send is retried on
+# the next run because the marker is written only after a successful send.
 notify_once() {
   local event="$1" commit="$2" level="$3" title="$4" message="$5"
   local marker="${STATE_DIR}/notified-${event}-${commit}"
   [[ -e "$marker" ]] && return 0
-  notify "$level" "$title" "$message"
-  touch "$marker"
+  if notify "$level" "$title" "$message"; then
+    touch "$marker"
+  fi
+  return 0
 }
 
 # Classify the [RESULT] code printed by deploy_immutable_release.sh.
 #   deployed  -> new release is live
-#   retry     -> nothing changed; the safety gate was not ready, try next tick
-#   failed    -> needs attention; do not retry this commit automatically
+#   retry     -> nothing changed: the safety gate was not ready, or a
+#                pre-cutover step failed (possibly transient); retried with
+#                backoff, and pre-cutover failures only a few times
+#   failed    -> rollback, structural block or unknown result; never retried
 classify_result() {
   local code="$1"
   case "$code" in
     IMMUTABLE_RELEASE_DEPLOYED) printf 'deployed' ;;
-    BLOCKED_PRE_CUTOVER) printf 'retry' ;;
+    BLOCKED_PRE_CUTOVER|DEPLOY_FAILED_BEFORE_CUTOVER) printf 'retry' ;;
     *) printf 'failed' ;;
   esac
+}
+
+MAX_FAILED_BEFORE_CUTOVER=3
+BACKOFF_BASE_SECONDS="${AUTO_DEPLOY_BACKOFF_BASE_SECONDS:-600}"
+BACKOFF_MAX_SECONDS="${AUTO_DEPLOY_BACKOFF_MAX_SECONDS:-21600}"
+
+counter_get() {
+  local file="${STATE_DIR}/$1-$2"
+  [[ -f "$file" ]] && cat "$file" || printf '0'
+}
+
+counter_bump() {
+  local file="${STATE_DIR}/$1-$2" value
+  value=$(( $(counter_get "$1" "$2") + 1 ))
+  printf '%s\n' "$value" > "$file"
+  printf '%s' "$value"
+}
+
+# Seconds to wait after N retryable attempts: base * 2^(N-1), capped.
+backoff_seconds() {
+  local attempts="$1" delay="$BACKOFF_BASE_SECONDS" i
+  for (( i = 1; i < attempts; i++ )); do
+    delay=$(( delay * 2 ))
+    if (( delay >= BACKOFF_MAX_SECONDS )); then
+      delay="$BACKOFF_MAX_SECONDS"
+      break
+    fi
+  done
+  printf '%s' "$delay"
 }
 
 open_position_count() {
@@ -161,10 +208,25 @@ main() {
     return 0
   fi
 
+  local attempts last_attempt now wait
+  attempts="$(counter_get attempts "$target")"
+  if (( attempts > 0 )); then
+    last_attempt="$(stat -c %Y "${STATE_DIR}/attempts-${target}")"
+    now="$(date +%s)"
+    wait="$(backoff_seconds "$attempts")"
+    if (( now - last_attempt < wait )); then
+      say "BACKOFF attempts=${attempts} wait=${wait}s target=${target}"
+      return 0
+    fi
+  fi
+
   say "DEPLOY_START ${current} -> ${target}"
   local output rc code outcome
   set +e
-  output="$(bash "$DEPLOY_SCRIPT" 2>&1)"
+  # The deploy runs git as root inside the bot-owned worktree; allow exactly
+  # that directory via command-line-scoped config (honored for safe.directory).
+  output="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$WORKTREE" \
+    bash "$DEPLOY_SCRIPT" 2>&1)"
   rc=$?
   set -e
   printf '%s\n' "$output"
@@ -174,6 +236,13 @@ main() {
   if [[ "$outcome" == "deployed" && "$rc" -ne 0 ]]; then
     outcome="failed"
   fi
+  if [[ "$outcome" == "retry" ]]; then
+    attempts="$(counter_bump attempts "$target")"
+    if [[ "$code" == "DEPLOY_FAILED_BEFORE_CUTOVER" ]] && \
+       (( $(counter_bump prefail "$target") >= MAX_FAILED_BEFORE_CUTOVER )); then
+      outcome="failed"
+    fi
+  fi
   say "DEPLOY_RESULT code=${code} rc=${rc} outcome=${outcome}"
 
   case "$outcome" in
@@ -182,7 +251,11 @@ main() {
       ;;
     retry)
       notify_once gate "$target" WARNING "Deploy pospuesto" \
-        "El chequeo de seguridad no habilitó el deploy de ${target:0:7}; se reintenta automáticamente."
+        "El deploy de ${target:0:7} no avanzó (${code}); se reintenta automáticamente con espera creciente."
+      if (( attempts == 6 )); then
+        notify_once gate-persistent "$target" WARNING "Deploy sigue bloqueado" \
+          "El deploy de ${target:0:7} lleva ${attempts} intentos bloqueados (${code}); revisar posiciones u órdenes en el exchange."
+      fi
       ;;
     *)
       touch "${STATE_DIR}/failed-${target}"

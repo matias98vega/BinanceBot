@@ -23,8 +23,19 @@ root de `ops/auto_deploy.sh`) cada 10 minutos. En cada corrida:
 | Resultado del deploy | Acción |
 |---|---|
 | `IMMUTABLE_RELEASE_DEPLOYED` | Avisa "Deploy completado". |
-| `BLOCKED_PRE_CUTOVER` | No cambió nada; reintenta en 10 minutos (avisa una vez). |
-| Cualquier otro (rollback, fallo, resultado desconocido) | Marca el commit como fallido, avisa CRITICAL y **no lo reintenta**. Un commit nuevo en `main` vuelve a intentarse. |
+| `BLOCKED_PRE_CUTOVER` | No cambió nada; reintenta con espera creciente (10 min, 20, 40… hasta 6 h). Avisa la primera vez y otra vez al sexto intento. |
+| `DEPLOY_FAILED_BEFORE_CUTOVER` | No cambió nada; reintenta con la misma espera, hasta 3 veces, y después lo trata como fallido. |
+| Cualquier otro (rollback, bloqueo estructural, resultado desconocido) | Marca el commit como fallido, avisa CRITICAL y **no lo reintenta**. Un commit nuevo en `main` vuelve a intentarse. |
+
+Los avisos usan el módulo de alertas del bot. Si las alertas de rutina están
+desactivadas o filtradas por nivel, se envían igual, directo al chat
+configurado. Un aviso que no se pudo enviar se reintenta en la corrida
+siguiente.
+
+El servicio corre con `HOME=/root`, sin límite de tiempo (el deploy tiene sus
+propias esperas acotadas y su rollback; cortarlo a mitad sería peor) y
+habilita `safe.directory` solo para la carpeta del repositorio, para que git
+acepte trabajar como root sobre una carpeta de `binancebot`.
 
 No envía órdenes, no modifica el estado del bot y no tiene modo forzado.
 

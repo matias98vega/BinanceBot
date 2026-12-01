@@ -411,4 +411,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 |---|---|---|---|
 | 2026-12-01 | F-01, F-02 | [PR #1](https://github.com/matias98vega/BinanceBot/pull/1) | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |
 | 2026-12-01 | — | [PR #2](https://github.com/matias98vega/BinanceBot/pull/2), [PR #3](https://github.com/matias98vega/BinanceBot/pull/3) | Trabajo de Codex que estaba solo en el VPS, rescatado e integrado |
-| 2026-12-01 | F-12 (mitigación) | rama `claude/wonderful-cori-58gdct` | Deploy automático que espera a no tener posiciones abiertas |
+| 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
