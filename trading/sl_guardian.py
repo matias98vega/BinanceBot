@@ -131,11 +131,27 @@ def _run():
                             ppnl = pos.get('partial_pnl')
                             ppnl_str = f'+${ppnl:.4f}' if ppnl is not None else 'registrado'
                             partial_info = f' (parcial TP ya cobrado: {ppnl_str} \u2014 esta mitad sale en breakeven \u2705)'
-                        msg = f'\ud83d\udee1\ufe0f GUARDIAN SL SHORT {sym}: precio {price:.4f} >= SL {sl:.4f} \u2192 cerrando{partial_info}'
+                        msg = f'\U0001f6e1\ufe0f GUARDIAN SL SHORT {sym}: precio {price:.4f} >= SL {sl:.4f} \u2192 cerrando{partial_info}'
                         print(msg)
                         critical_alerts.append(msg)
                         utils.send_alert(msg)
-                        pnl = _close_fut_market(sym, qty, entry, price)
+                        close_status, pnl = _close_fut_market(sym, qty, entry, price)
+                        if close_status != 'closed':
+                            # The close was not confirmed: keep the position managed and
+                            # keep its exchange TP/SL. The next Guardian run re-checks it.
+                            fail_msg = f'\U0001f6a8 GUARDIAN SHORT {sym}: cierre no confirmado; posici\u00f3n y protecciones conservadas'
+                            print(fail_msg)
+                            critical_alerts.append(fail_msg)
+                            decision_timeline.record_guardian_event(
+                                'guardian_close_failed',
+                                sym,
+                                'SHORT',
+                                f'Guardian SHORT close failed for {sym}: {close_status}',
+                                level='CRITICAL',
+                                details={'price': price, 'sl': sl, 'quantity': qty, 'status': close_status},
+                                related_trade_id=pos.get('id'),
+                            )
+                            continue
                         decision_timeline.record_guardian_event(
                             'guardian_close',
                             sym,
@@ -328,11 +344,22 @@ def _close_spot_market(symbol, qty, price_now):
 
 
 def _close_fut_market(symbol, qty, entry, price_now):
+    """Send a reduceOnly MARKET BUY and return (status, pnl).
+
+    status is 'closed' only when Binance accepted the order. Any failure returns
+    ('failed', None) so the caller keeps the position and its TP/SL protections
+    instead of booking an estimated PnL for a close that did not happen.
+    """
     try:
         order = BINANCE.fut_signed('POST', '/fapi/v1/order', {
             'symbol': symbol, 'side': 'BUY', 'type': 'MARKET',
             'quantity': str(qty), 'reduceOnly': 'true',
         })
+    except Exception as e:
+        utils.send_alert(f'🚨 Guardian no pudo cerrar CORTO {symbol}: {e}')
+        return 'failed', None
+    estimated_pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+    try:
         decision_timeline.record_guardian_event(
             'guardian_futures_buy',
             symbol,
@@ -348,10 +375,10 @@ def _close_fut_market(symbol, qty, entry, price_now):
         fill = float(d.get('avgPrice', price_now))
         if fill == 0:
             fill = price_now
-        return (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
-    except Exception as e:
-        utils.send_alert(f'🚨 Guardian no pudo cerrar CORTO {symbol}: {e}')
-        return (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+        return 'closed', (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+    except Exception:
+        # The close order was accepted; only the fill-price lookup failed.
+        return 'closed', estimated_pnl
 
 
 if __name__ == '__main__':
