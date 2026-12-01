@@ -124,6 +124,17 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertEqual('spot-quantity-serialization-v1', capability['predecessor'])
         self.assertEqual('4edc6e751796b643b2dbb14661f65ddfd34dd4b0', capability['introduced_by_commit'])
 
+    def test_short_cycle_close_confirmation_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'short-cycle-close-confirmation-v1'
+        )
+        self.assertEqual('IMPLEMENTED', capability['status'])
+        self.assertTrue(capability['behavioral'])
+        self.assertEqual(('v1.8-guardian-short-close-fix',), capability['bot_versions'])
+        self.assertEqual('guardian-short-close-confirmation-v1', capability['predecessor'])
+        self.assertEqual('bcae7d94206cc322ae08cb8622b5c2ad9000333a', capability['introduced_by_commit'])
+
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'
         commits = sorted({str(item.get('introduced_by_commit') or '') for item in capability_history.CAPABILITIES})
