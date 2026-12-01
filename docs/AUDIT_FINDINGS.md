@@ -1,0 +1,407 @@
+# Registro de hallazgos de auditoría
+
+Este documento registra los problemas encontrados en la auditoría de código del
+2026-12-01 (base: `main` @ `143bb1c`) y su corrección paso a paso. Cada corrección
+deja constancia de **qué** se arregló, **por qué**, **cómo** y **qué evita que
+vuelva a suceder**.
+
+No autoriza cambios por sí mismo: cada ítem que toque estrategia, SL/TP, Guardian,
+`BinanceClient`, payloads, órdenes, rebalance, scheduling o versionado requiere
+autorización explícita según `AGENTS.md` y `trading/AGENTS.md`.
+
+## Cómo usar este registro
+
+1. Elegir un ítem `ABIERTO` (por severidad).
+2. Abrir una rama/PR por ítem (o grupo inseparable de ítems).
+3. Incluir un test de regresión offline que falle sin la corrección.
+4. Al mergear, pasar el ítem a `RESUELTO` y completar su sección **Resolución**.
+5. No borrar ítems resueltos: el historial es la constancia.
+
+Estados: `ABIERTO` · `EN CURSO` · `RESUELTO` · `DESCARTADO` (con motivo).
+
+Severidad:
+
+- **Crítica**: puede dejar exposición real sin protección o duplicada.
+- **Alta**: puede perder el seguimiento de una posición o contabilizar mal.
+- **Media**: degrada una protección o la confiabilidad de las pruebas.
+- **Baja**: deuda, documentación o mantenibilidad.
+- **Estrategia**: comportamiento de señales. Solo se informa; cambiarlo es una
+  decisión conductual con nueva `bot_version`.
+
+## Resumen
+
+| ID | Severidad | Estado | Tema |
+|---|---|---|---|
+| F-01 | Crítica | RESUELTO (PR pendiente de merge) | Guardian SHORT crashea al imprimir la alerta de SL |
+| F-02 | Crítica | RESUELTO (PR pendiente de merge) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
+| F-03 | Crítica | ABIERTO | Órdenes MARKET de entrada pueden duplicarse ante timeout |
+| F-04 | Alta | ABIERTO | En pausa, el ciclo no gestiona posiciones abiertas |
+| F-05 | Alta | ABIERTO | Una posición recién abierta puede no guardarse en `state.json` |
+| F-06 | Alta | ABIERTO | `save_state` no es atómico |
+| F-07 | Alta | ABIERTO | Guardian LONG borra la posición si falla la lectura de balance/filtros |
+| F-08 | Alta | ABIERTO | Fallo de contexto BTC opera como `neutral` (fail-open) |
+| F-09 | Media | ABIERTO | Carrera en el lock: un lock vacío se considera stale y se borra |
+| F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
+| F-11 | Media | ABIERTO | Tests que llaman a Binance real |
+| F-12 | Media | ABIERTO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
+| F-13 | Baja | ABIERTO | Tests dependientes del orden de importación y con `sleep` reales |
+| F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
+| F-15 | Baja | ABIERTO | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
+| F-16 | Baja | ABIERTO | Deriva documental de versiones |
+| F-17 | Baja | ABIERTO | Comentarios con encoding deteriorado (mojibake) |
+| F-18 | Baja | ABIERTO | `blacklist_dynamic.json` versionado y con escritura no atómica |
+| F-19 | Crítica | ABIERTO | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
+| F-20 | Media | ABIERTO | Un error transitorio borra `sl_order_id` del estado |
+| F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
+| S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
+| S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
+| S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
+| S-04 | Estrategia | ABIERTO | `MAX_OPEN_POSITIONS = 3` no se aplica |
+
+---
+
+## F-01 — Guardian SHORT crashea al imprimir la alerta de SL
+
+- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Archivo:** `trading/sl_guardian.py:134` (en `143bb1c`)
+
+**Problema.** El mensaje de alerta tenía el emoji 🛡️ escrito como par surrogate
+UTF-16 (`'🛡'`) dentro de un f-string. Python no los combina y quedan
+dos code points inválidos. Con `PYTHONIOENCODING=utf-8` (como en systemd),
+`print(msg)` lanza `UnicodeEncodeError`, el `except` general lo registra como
+`guardian_error` y **nunca se intenta el cierre**. Verificado en Python 3.11,
+3.12 y 3.13.
+
+**Impacto.** El fallback por software del SL de SHORT estaba inoperante. Solo
+protegía el STOP_MARKET nativo, y `manage_short` solo cierra por software cuando
+no hay `sl_order_id`.
+
+### Resolución
+
+- **Qué:** se reemplazó el par surrogate por `\U0001f6e1` (escape de un solo
+  code point).
+- **Por qué:** el texto debe ser codificable en UTF-8 para que `print` y
+  `send_alert` no aborten el flujo de cierre.
+- **Cómo:** cambio de una línea en `sl_guardian.py`.
+- **Prevención:** `trading/test_guardian_short_close.py` incluye un test que
+  recorre todos los literales de `trading/*.py` y `trading/orchestration/*.py`
+  y falla si alguno contiene surrogates sueltos (luego ampliado a todo el
+  repositorio). Otro test ejecuta el Guardian
+  con un stdout UTF-8 estricto.
+- **Lección:** algunas herramientas de edición asistida escriben emojis como
+  escapes `\uXXXX\uXXXX`, y esto se repitió durante la corrección misma (el test
+  lo detectó). Usar el carácter literal o un escape `\UXXXXXXXX`, nunca pares
+  `\ud8xx\udcxx`.
+
+## F-02 — Guardian SHORT da por cerrada una posición cuyo cierre falló
+
+- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Archivo:** `trading/sl_guardian.py`, `_close_fut_market` y su llamador.
+
+**Problema.** Si el POST del MARKET BUY `reduceOnly` fallaba (timeout, error
+Binance), `_close_fut_market` alertaba pero devolvía un PnL estimado como si
+hubiera cerrado. El llamador registraba `guardian_close`, **cancelaba el TP y el
+SL nativo**, borraba la posición de `state.json` y contabilizaba el PnL.
+
+**Impacto.** Quedaba un SHORT abierto en el exchange, sin protección y fuera del
+estado local. Este bug estaba oculto detrás de F-01: arreglar solo F-01 lo
+habría activado.
+
+**Reproducción.** Con un cliente falso donde el POST falla: se eliminó la
+posición, se cancelaron las órdenes 111 y 222 y se contabilizaron -9.99 USDT.
+
+### Resolución
+
+- **Qué:** `_close_fut_market` devuelve `(status, pnl)`. El status es `'closed'`
+  solo si la consulta de la orden confirma `FILLED` por la cantidad completa, y
+  en ese caso el PnL usa el precio y la cantidad ejecutados. Devuelve `'failed'`
+  si el POST falla o la orden termina sin ejecutarse (`EXPIRED`, `CANCELED`,
+  `REJECTED`), y `'unconfirmed'` si no se pudo confirmar (consulta fallida,
+  `NEW` o ejecución parcial).
+- **Revisión independiente:** la primera versión aceptaba como cerrada
+  cualquier orden aceptada por Binance. La revisión lo detectó, porque una
+  orden aceptada puede expirar o ejecutarse a medias, y se endureció la
+  confirmación antes del merge.
+- **Por qué:** un cierre no confirmado nunca debe borrar estado ni protecciones.
+  Este es el mismo contrato que ya usa la rama LONG (`_close_spot_market`).
+- **Cómo:** ante `failed`, el Guardian conserva la posición y sus órdenes TP/SL,
+  registra `guardian_close_failed` (CRITICAL), alerta y reintenta en la próxima
+  ejecución. Un POST ambiguo que sí se ejecutó se detecta en la siguiente
+  corrida vía `positionRisk` (rama "SL nativo ya cerró"), y `reduceOnly` impide
+  abrir un LONG por un reintento.
+- **Prevención:** tests offline de cierre confirmado, POST fallido, orden
+  expirada, ejecución parcial, consulta fallida y contrato del helper.
+- **Versionado:** "Guardian close policy" es un cambio conductual según
+  `VERSIONING_POLICY.md`, así que se abrió `v1.8-guardian-short-close-fix`
+  (capability `guardian-short-close-confirmation-v1`). Los trades abiertos
+  antes conservan su versión de apertura; no hay backfill. La v1.7 registra
+  F-01/F-02 como `known_bugs`.
+- **Despliegue:** `sl_guardian.py` está en `SPOT_CRITICAL_FILES` de
+  `ops/deploy_spot_safety.py`. Con LONGs abiertos el preflight lo detecta como
+  cambio crítico y bloquea el cutover (falla cerrado). Desplegar sin LONGs
+  abiertos; ver F-12.
+
+---
+
+## F-03 — Órdenes MARKET de entrada pueden duplicarse ante timeout
+
+- **Severidad:** Crítica · **Estado:** ABIERTO · **Requiere autorización** (payloads/órdenes)
+- **Archivos:** `trading/utils.py:200` (`_urlopen`), `trading/longs.py:190`,
+  `trading/shorts.py:216`.
+
+**Problema.** `_urlopen` reintenta cualquier request, incluidos los POST de
+órdenes, ante timeout, `URLError` y 5xx (hasta 3 veces). Encima, `open_long` y
+`open_short` reintentan hasta 4 veces más (SHORT ante casi cualquier excepción).
+No se usa `newClientOrderId` ni se consulta si la orden anterior se ejecutó.
+
+**Impacto.** Si Binance ejecutó la orden pero la respuesta se perdió, se abre una
+segunda posición y el estado solo registra la última.
+
+**Corrección propuesta.**
+
+1. Ningún POST de orden se reintenta en la capa HTTP.
+2. Cada orden de entrada usa un `newClientOrderId` determinístico.
+3. Ante resultado incierto, se consulta `GET order` por `origClientOrderId`
+   antes de reintentar.
+4. Agregar un test con FakeBinanceClient que simule timeout con orden ejecutada.
+
+## F-04 — En pausa, el ciclo no gestiona posiciones abiertas
+
+- **Severidad:** Alta · **Estado:** ABIERTO · **Requiere autorización** (circuit breakers)
+- **Archivo:** `trading/orchestration/cycle_runner.py:221` y siguientes.
+
+**Problema.** Con `status == 'paused'` (límite diario) o con `pause_until`
+vigente (circuit breaker de 24h), `run()` retorna antes de gestionar posiciones.
+No hay trailing, ni salida por estancamiento, ni cierre preventivo BTC, ni
+registro de cierres TP/SL, ni reconciliación Futures.
+
+**Corrección propuesta.** La pausa solo debe bloquear entradas nuevas, no la
+gestión de posiciones existentes.
+
+## F-05 — Una posición recién abierta puede no guardarse
+
+- **Severidad:** Alta · **Estado:** ABIERTO
+- **Archivos:** `trading/orchestration/cycle_runner.py` (apertura → `save_state`
+  final en la línea 800), `trading/orchestration/audit_pipeline.py:178`.
+
+**Problema.** Tras abrir una posición, `save_state` solo corre al final del
+ciclo. Llamadas posteriores fuera de `try` (por ejemplo `get_futures_summary`
+en la línea 605, `get_usdt_spot`) pueden lanzar una excepción y la posición
+nunca se persiste. Para LONG con OCO, la auditoría de huérfanos saltea activos
+con `locked > 0`, así que no se recupera.
+
+**Corrección propuesta.** Hacer `save_state` inmediatamente después de cada
+apertura exitosa. Opcionalmente, que la auditoría de huérfanos considere OCOs
+abiertos no registrados.
+
+## F-06 — `save_state` no es atómico
+
+- **Severidad:** Alta · **Estado:** ABIERTO
+- **Archivo:** `trading/utils.py:451`.
+
+**Problema.** Abre `state.json` con `'w'` (lo trunca) y escribe encima. Un kill
+(`TimeoutStartSec=120` de systemd) a mitad de la escritura deja el archivo
+corrupto o vacío. `bot_state.json` ya usa `atomic_persistence.atomic_write_text`.
+
+**Corrección propuesta.** Usar `atomic_write_text` (archivo temporal + fsync +
+`os.replace`).
+
+## F-07 — Guardian LONG borra la posición si falla la lectura de balance o filtros
+
+- **Severidad:** Alta · **Estado:** ABIERTO · **Requiere autorización** (Guardian)
+- **Archivo:** `trading/sl_guardian.py`, `_sellable_spot_qty`.
+
+**Problema.** Ante cualquier excepción devuelve `(0.0, 0.0)`.
+`_close_spot_market` interpreta `free_balance <= 0` como `already_closed`, y el
+Guardian elimina la posición y la contabiliza. Un error de red transitorio hace
+"desaparecer" un LONG abierto.
+
+**Corrección propuesta.** Distinguir "balance desconocido" de "balance cero":
+ante error, devolver un estado `unknown` que conserve la posición. Mismo patrón
+que F-02.
+
+## F-08 — Fallo de contexto BTC opera como `neutral`
+
+- **Severidad:** Alta · **Estado:** ABIERTO · **Requiere autorización** (filtros de entrada)
+- **Archivo:** `trading/market.py:307` (`get_btc_context`).
+
+**Problema.** Ante error devuelve `trend='neutral'`, `change_4h=0` y un campo
+`error` que nadie consulta. Eso habilita ambos lados, desactiva los cierres
+preventivos por momentum y empuja el rebalance hacia 50/50 con datos falsos.
+
+**Corrección propuesta.** Si `btc_ctx` trae `error`, saltear entradas y
+rebalance del ciclo (gestionar posiciones igual) y registrar el motivo.
+
+## F-09 — Carrera en el lock
+
+- **Severidad:** Media · **Estado:** ABIERTO
+- **Archivo:** `trading/utils.py:1114` (`_lock_is_stale`, `_remove_stale_lock`).
+
+**Problema.** Si el archivo de lock está vacío (entre su creación y la escritura
+del pid), se considera stale y se borra. El proceso que tenía el `flock` queda
+con un inode desvinculado y otro proceso adquiere un lock nuevo: bot y Guardian
+pueden correr a la vez.
+
+**Corrección propuesta.** No borrar el archivo de lock nunca. `flock` se libera
+solo al morir el proceso.
+
+## F-10 — Auto-blacklist "3 SL en 5 días" no persiste
+
+- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (filtros)
+- **Archivo:** `trading/orchestration/position_lifecycle.py:307`.
+
+**Problema.** Agrega el símbolo solo a `config.BLACKLIST_SYMBOLS` en memoria.
+Cada ciclo es un proceso nuevo, así que se pierde, aunque Telegram avisa
+"agregado a BLACKLIST".
+
+**Corrección propuesta.** Usar `market._persist_blacklist` (con escritura
+atómica, ver F-18).
+
+## F-11 — Tests que llaman a Binance real
+
+- **Severidad:** Media · **Estado:** ABIERTO
+- **Archivos:** `trading/test_rebalance.py` (5 tests `test_telegram_*`), rutas
+  `telegram_commands._render_page('capital')` →
+  `analytics_engine.get_live_capital_accounting_stats` →
+  `reconcile_capital_ledger.observe_capital` (`GET /api/v3/account` firmado).
+  También `telegram_commands._public_price:386` usa `urllib` directo.
+
+**Evidencia.** Con sockets bloqueados: 90 intentos de conexión a
+`api.binance.com` desde 5 tests. En el VPS, con `.env`, son consultas firmadas
+reales (de lectura), y vuelven la suite muy lenta por los backoffs.
+
+**Corrección propuesta.** Mockear la observación de capital en esos tests y
+agregar un guard global de red en la suite (por ejemplo en `sitecustomize.py`
+bajo `BINANCEBOT_TEST_MODE`) que haga fallar cualquier conexión saliente.
+
+## F-12 — Gate de deploy acoplado a v1.5→v1.7 y a hashes fijos
+
+- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (despliegue)
+- **Archivo:** `ops/deploy_spot_safety.py:1036` (`_final_v17_compatibility`).
+
+**Problema.** Con LONGs abiertos, la compatibilidad exige que la release actual
+sea exactamente `v1.5-preventive-futures-close-fix` y compara hashes de AST y
+bytes fijos de archivos fuente. Cualquier cambio futuro en esos archivos, aunque
+sea un comentario, bloquea el deploy mientras haya LONGs abiertos.
+
+**Corrección propuesta.** Definir un mecanismo de compatibilidad por release que
+no requiera editar hashes a mano, o documentar el procedimiento "deploy solo con
+exposición cero".
+
+## F-13 — Tests dependientes del orden y con `sleep` reales
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+
+**Problema.** `test_atomic_persistence`, `test_binance_client` y
+`test_cycle_recovery_lock` fallan al importar si `BINANCE_API_KEY` no está
+definido: dependen de que otro módulo lo haya seteado antes. Varios tests
+ejecutan backoffs reales (`time.sleep`). `test_feature_semantics`,
+`test_statistical_baseline` y `test_xgboost_experiment` requieren
+`scipy`/`sklearn`, que `requirements.txt` no incluye completos.
+
+**Corrección propuesta.** `os.environ.setdefault` de claves ficticias en esos
+módulos, mockear `time.sleep` en los caminos de reintento y completar
+`requirements.txt`, o saltear con `skipUnless` si faltan.
+
+## F-14 — Guardian: contadores de riesgo inconsistentes
+
+- **Severidad:** Baja · **Estado:** ABIERTO · **Requiere autorización** (circuit breakers)
+
+**Problema.** El Guardian incrementa `consec_sl` aunque la posición tuviera un
+parcial tomado (el ciclo no lo hace), no setea `skip_next_cycles` ni
+`last_sl_time` y no evalúa el límite de pérdida diaria.
+
+## F-15 — Guardian: PnL de cleanup estimado
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+
+**Problema.** Cuando el SL nativo ya cerró la posición, el Guardian contabiliza
+el PnL con el precio actual en vez del fill real de la orden STOP_MARKET.
+
+## F-16 — Deriva documental de versiones
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+
+**Problema.** `README.md` y `docs/VERSION_HISTORY.md` dicen runtime `v1.2`,
+`docs/ROADMAP.md` dice `v1.4`, y `VERSION` y `VERSIONING_POLICY.md` dicen `v1.7`.
+`docs/CHANGELOG.md` dice "todavía no existe v1.3". `ARCHITECTURE.md` lista
+FakeBinanceClient como pendiente, pero ya existe.
+
+## F-17 — Mojibake en comentarios
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+
+**Problema.** Comentarios y algunos mensajes de consola con texto doblemente
+decodificado (`â”€â”€`, `âœ…`), por ejemplo en `cycle_runner.py` y `bot.py`
+(que además tiene BOM).
+
+## F-18 — `blacklist_dynamic.json` versionado y escritura no atómica
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+
+**Problema.** Es un archivo runtime mutable, pero está versionado en git (no
+está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
+
+## F-19 — `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló
+
+- **Severidad:** Crítica · **Estado:** ABIERTO · **Requiere autorización** (SL/órdenes)
+- **Archivo:** `trading/shorts.py:553` (`_close_short_market`), llamado desde
+  `manage_short` (SL por software y salidas por estancamiento).
+- **Origen:** revisión independiente del PR #1.
+
+**Problema.** Es el mismo defecto que F-02, pero en el ciclo principal.
+`_close_short_market` traga cualquier excepción y devuelve un PnL estimado;
+`manage_short` devuelve `closed_sl`/`closed_manual`, `handle_close` borra la
+posición y `_cancel_tp` cancela el TP.
+
+**Corrección propuesta.** Reutilizar el contrato `(status, pnl)` con
+confirmación `FILLED` de F-02 y conservar la posición si el cierre no se
+confirma.
+
+## F-20 — Un error transitorio borra `sl_order_id` del estado
+
+- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (SL)
+- **Archivo:** `trading/shorts.py:436` (`manage_short`).
+- **Origen:** revisión independiente del PR #1.
+
+**Problema.** Si falla la consulta `GET /fapi/v1/order` del SL nativo, el código
+pone `sl_order_id = ''` aunque el STOP_MARKET siga activo. Se pierde el id para
+cancelarlo, y un stop huérfano podría cerrar un SHORT nuevo en el mismo símbolo.
+
+**Corrección propuesta.** Limpiar el id solo ante un estado terminal confirmado
+(`CANCELED`, `EXPIRED`, `FILLED`), nunca ante errores de transporte.
+
+## F-21 — Guardian repite alertas mientras un cierre sigue fallando
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Archivo:** `trading/sl_guardian.py` (alerta "GUARDIAN SL SHORT … cerrando").
+
+**Problema.** Tras un cierre fallido, la posición se conserva y cada corrida del
+Guardian (cada 1 minuto) vuelve a alertar. El antispam de Telegram usa el texto
+exacto del mensaje, y este incluye el precio, así que no deduplica.
+
+**Corrección propuesta.** Usar `event_key` estable por posición en `send_alert`.
+
+---
+
+## Observaciones de estrategia
+
+Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
+
+- **S-01 — Volumen de la vela en curso** (`market.py:519`, `market.py:732`).
+  `vol_ratio` usa `vols[-1]`, la vela de 1h todavía abierta. Al inicio de cada
+  hora el volumen parcial es bajo y casi todo se descarta por `< 0.5`, lo que
+  sesga las entradas hacia el final de la hora.
+- **S-02 — ATR expansión** (`market.py:529`, `market.py:754`). `atr_7d_avg`
+  divide el mismo ATR actual por los últimos 7 cierres horarios, así que
+  ≈ `atr_pct` y la condición `> 2×` casi nunca se cumple.
+- **S-03 — Bonus horario inalcanzable** (`market.py:507`, `market.py:721`).
+  `hour_penalty` nunca es negativo (se aplica `max(0, …)`).
+- **S-04 — `MAX_OPEN_POSITIONS = 3`** (`cycle_runner.py:283`). Solo imprime un
+  mensaje. El máximo real es hasta 3 longs más 4 shorts según capital.
+
+## Historial de correcciones
+
+| Fecha | IDs | PR/commit | Resumen |
+|---|---|---|---|
+| 2026-12-01 | F-01, F-02 | [PR #1](https://github.com/matias98vega/BinanceBot/pull/1) | Guardian SHORT: alerta codificable y cierre fallido no borra posición ni protecciones |

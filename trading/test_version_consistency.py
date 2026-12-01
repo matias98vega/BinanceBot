@@ -83,7 +83,7 @@ class CapabilityHistoryTests(unittest.TestCase):
         report = check_version_consistency.validate(trades_path='/missing', commit_checker=lambda commit: True)
         self.assertTrue(report['feature_schema_independent'])
         self.assertIsNone(report['deployed_model_version'])
-        self.assertEqual('v1.7-partial-spot-quantity-safety', version_history.current_version())
+        self.assertEqual('v1.8-guardian-short-close-fix', version_history.current_version())
 
     def test_partial_spot_quantity_safety_references_behavior_commit(self):
         capability = next(
@@ -110,6 +110,19 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertEqual(('v1.7-partial-spot-quantity-safety',), capability['bot_versions'])
         self.assertEqual('partial-spot-quantity-safety-v1', capability['predecessor'])
         self.assertEqual('eeadd0a2ccdb064f34df202acf67a7b64a37895b', capability['introduced_by_commit'])
+
+    def test_guardian_short_close_confirmation_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'guardian-short-close-confirmation-v1'
+        )
+        self.assertEqual('IMPLEMENTED', capability['status'])
+        self.assertTrue(capability['behavioral'])
+        self.assertTrue(capability['affects_execution'])
+        self.assertTrue(capability['affects_trade_management'])
+        self.assertEqual(('v1.8-guardian-short-close-fix',), capability['bot_versions'])
+        self.assertEqual('spot-quantity-serialization-v1', capability['predecessor'])
+        self.assertEqual('4edc6e751796b643b2dbb14661f65ddfd34dd4b0', capability['introduced_by_commit'])
 
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'
