@@ -41,33 +41,33 @@ Severidad:
 | F-07 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
 | F-08 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Fallo de contexto BTC opera como `neutral` (fail-open) |
 | F-09 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Carrera en el lock: un lock vacío se considera stale y se borra |
-| F-10 | Media | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Auto-blacklist "3 SL en 5 días" no persiste |
+| F-10 | Media | RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`) | Auto-blacklist "3 SL en 5 días" no persiste |
 | F-11 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Tests que llaman a Binance real |
 | F-12 | Media | RESUELTO (por procedimiento: deploy solo con exposición cero) | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
-| F-13 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests dependientes del orden de importación y con `sleep` reales |
-| F-14 | Baja | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Guardian: contadores de riesgo inconsistentes con el ciclo |
-| F-15 | Baja | RESUELTO (mergeado; deploy pendiente) | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
-| F-16 | Baja | RESUELTO (mergeado; deploy pendiente) | Deriva documental de versiones |
-| F-17 | Baja | RESUELTO (mergeado; deploy pendiente) | Comentarios con encoding deteriorado (mojibake) |
-| F-18 | Baja | RESUELTO (mergeado; deploy pendiente) | `blacklist_dynamic.json` versionado y con escritura no atómica |
+| F-13 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Tests dependientes del orden de importación y con `sleep` reales |
+| F-14 | Baja | RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`) | Guardian: contadores de riesgo inconsistentes con el ciclo |
+| F-15 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
+| F-16 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Deriva documental de versiones |
+| F-17 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Comentarios con encoding deteriorado (mojibake) |
+| F-18 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | `blacklist_dynamic.json` versionado y con escritura no atómica |
 | F-19 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
 | F-20 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Un error transitorio borra `sl_order_id` del estado |
-| F-21 | Baja | RESUELTO (mergeado; deploy pendiente) | Guardian repite alertas mientras un cierre sigue fallando |
-| F-22 | Baja | RESUELTO (mergeado; deploy pendiente) | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
-| F-23 | Media | RESUELTO (mergeado; deploy pendiente) | Creación de OCO de protección sin id idempotente |
+| F-21 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Guardian repite alertas mientras un cierre sigue fallando |
+| F-22 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
+| F-23 | Media | RESUELTO (desplegado 2026-12-03, `e89374c`) | Creación de OCO de protección sin id idempotente |
 | F-24 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
-| F-25 | Baja | RESUELTO (mergeado; deploy pendiente) | El vaciado previo al deploy no se ve en Telegram ni en BotState |
+| F-25 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | F-26 | Alta | RESUELTO (desplegado en `61a9880`) | Trailing LONG: si falla la nueva OCO, la posición queda sin SL de exchange ni de software |
-| F-27 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
-| F-28 | Baja | RESUELTO (mergeado; deploy pendiente) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
-| F-29 | Media | RESUELTO (mergeado; deploy pendiente) | OCO de protección con resultado desconocido fuera de la entrada LONG |
-| F-30 | Media | RESUELTO (mergeado; deploy pendiente) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
-| F-31 | Alta | RESUELTO (instalado 2026-12-03; limpieza de /var/tmp mergeada, falta reinstalar) | El deploy nunca borra releases viejas y llena el disco |
-| F-32 | Alta | RESUELTO (mergeado; deploy pendiente) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
-| S-01 | Estrategia | RESUELTO (aprobado; mergeado, deploy pendiente) | Filtro de volumen usa la vela de 1h en curso |
+| F-27 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
+| F-28 | Baja | RESUELTO (desplegado 2026-12-03, `e89374c`) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
+| F-29 | Media | RESUELTO (desplegado 2026-12-03, `e89374c`) | OCO de protección con resultado desconocido fuera de la entrada LONG |
+| F-30 | Media | RESUELTO (desplegado 2026-12-03, `e89374c`) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
+| F-31 | Alta | RESUELTO (instalado y desplegado 2026-12-03, `e89374c`) | El deploy nunca borra releases viejas y llena el disco |
+| F-32 | Alta | RESUELTO (desplegado 2026-12-03, `e89374c`) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
+| S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
-| S-04 | Estrategia | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | `MAX_OPEN_POSITIONS = 3` no se aplica |
+| S-04 | Estrategia | RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`) | `MAX_OPEN_POSITIONS = 3` no se aplica |
 
 ---
 
@@ -356,7 +356,7 @@ solo al morir el proceso.
 
 ## F-10 — Auto-blacklist "3 SL en 5 días" no persiste
 
-- **Severidad:** Media · **Estado:** RESUELTO (aprobado por el operador; mergeado, deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/orchestration/position_lifecycle.py:307`.
 
 **Problema.** Agrega el símbolo solo a `config.BLACKLIST_SYMBOLS` en memoria.
@@ -452,7 +452,7 @@ versión; no bloquea deploys con cero posiciones.
 
 ## F-13 — Tests dependientes del orden y con `sleep` reales
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 
 **Problema.** `test_atomic_persistence`, `test_binance_client` y
 `test_cycle_recovery_lock` fallan al importar si `BINANCE_API_KEY` no está
@@ -475,7 +475,7 @@ no llega a la red. Las dependencias ML (`scipy`/`sklearn`) siguen fuera de
 
 ## F-14 — Guardian: contadores de riesgo inconsistentes
 
-- **Severidad:** Baja · **Estado:** RESUELTO (aprobado por el operador; mergeado, deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`)
 
 **Problema.** El Guardian incrementa `consec_sl` aunque la posición tuviera un
 parcial tomado (el ciclo no lo hace), no setea `skip_next_cycles` ni
@@ -490,7 +490,7 @@ pérdida diaria cuando conoce el capital inicial del día. Versión `v1.12-appro
 
 ## F-15 — Guardian: PnL de cleanup estimado
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 
 **Problema.** Cuando el SL nativo ya cerró la posición, el Guardian contabiliza
 el PnL con el precio actual en vez del fill real de la orden STOP_MARKET.
@@ -501,7 +501,7 @@ actual y lo indica en `fill_source` del evento. Versión `v1.11-protective-order
 
 ## F-16 — Deriva documental de versiones
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 
 **Problema.** `README.md` y `docs/VERSION_HISTORY.md` dicen runtime `v1.2`,
 `docs/ROADMAP.md` dice `v1.4`, y `VERSION` y `VERSIONING_POLICY.md` dicen `v1.7`.
@@ -516,7 +516,7 @@ de `CHANGELOG.md` se conserva como historial.
 
 ## F-17 — Mojibake en comentarios
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 
 **Problema.** Comentarios y algunos mensajes de consola con texto doblemente
 decodificado (`â”€â”€`, `âœ…`), por ejemplo en `cycle_runner.py` y `bot.py`
@@ -532,7 +532,7 @@ motivos).
 
 ## F-18 — `blacklist_dynamic.json` versionado y escritura no atómica
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 
 **Problema.** Es un archivo runtime mutable, pero está versionado en git (no
 está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
@@ -603,7 +603,7 @@ cancelarlo, y un stop huérfano podría cerrar un SHORT nuevo en el mismo símbo
 
 ## F-21 — Guardian repite alertas mientras un cierre sigue fallando
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/sl_guardian.py` (alerta "GUARDIAN SL SHORT … cerrando").
 
 **Problema.** Tras un cierre fallido, la posición se conserva y cada corrida del
@@ -625,7 +625,7 @@ Versión `v1.11-protective-order-idempotency` (capability `protective-order-idem
 
 ## F-22 — Reintento de cierre SHORT no confirmado sin releer el tamaño real
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/shorts.py` (salidas por estancamiento en `manage_short`).
 - **Origen:** revisión independiente del PR #5.
 
@@ -650,7 +650,7 @@ estable (ver F-21). El test a nivel `CycleRunner` queda pendiente. Versión `v1.
 
 ## F-23 — Creación de OCO de protección sin id idempotente
 
-- **Severidad:** Media · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/longs.py` (bucle `OCO_MAX_RETRIES` y recolocación de OCO).
 - **Origen:** corrección de F-03.
 
@@ -728,7 +728,7 @@ que espera cero posiciones.
 
 ## F-25 — El vaciado previo al deploy no se ve en Telegram ni en BotState
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Origen:** revisión independiente del PR #7.
 
 **Problema.** Mientras el bot no abre entradas por un deploy pendiente, el
@@ -745,7 +745,7 @@ nuevas en el heartbeat), y Diagnóstico de Telegram lo muestra en
 
 ## F-26 — Trailing LONG: si falla la nueva OCO, la posición queda sin protección
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #11](https://github.com/matias98vega/BinanceBot/pull/11); deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #11](https://github.com/matias98vega/BinanceBot/pull/11); desplegado en `61a9880`)
 - **Archivo:** `trading/longs.py` (`manage_long`, bloque de trailing stop).
 - **Origen:** revisión de F-23, 2026-12-03.
 
@@ -793,7 +793,7 @@ software hasta la salida por estancamiento (5 a 12 h).
 
 ## F-27 — Tests que llegan a `residuals` escriben datos reales
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/residuals.py` (`_status_path`).
 - **Origen:** verificación de F-26, 2026-12-03.
 
@@ -816,7 +816,7 @@ tras correr la suite no cambia ningún archivo fuera de temporales.
 
 ## F-28 — Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes
 
-- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Baja · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/shorts.py` (`_close_short_market`), `trading/sl_guardian.py`.
 - **Origen:** revisión independiente del PR #14 (F-22).
 
@@ -843,7 +843,7 @@ Versión `v1.13-execution-follow-ups`.
 
 ## F-29 — OCO de protección con resultado desconocido fuera de la entrada LONG
 
-- **Severidad:** Media · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** `trading/order_idempotency.py` (`place_protective_oco`) y sus
   llamadores (trailing, `_recolocar_oco`, parcial, cierre preventivo,
   auditoría de huérfanos).
@@ -873,7 +873,7 @@ resultado es desconocido queda como F-30. Versión `v1.13-execution-follow-ups`.
 
 ## F-30 — Los llamadores de la OCO protectora ignoran un resultado desconocido
 
-- **Severidad:** Media · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** llamadores de `order_idempotency.place_protective_oco`
   (trailing, `_recolocar_oco`, parcial, cierre preventivo, auditoría de
   huérfanos).
@@ -906,8 +906,9 @@ Versión `v1.14-closed-candle-volume`.
 
 ## F-31 — El deploy nunca borra releases viejas y llena el disco
 
-- **Severidad:** Alta · **Estado:** RESUELTO (instalado 2026-12-03 en `4dbddf4`;
-  la limpieza de `/var/tmp` requiere reinstalar el automatizador)
+- **Severidad:** Alta · **Estado:** RESUELTO (automatizador reinstalado en
+  `e89374c` el 2026-12-03 20:43Z; su primera corrida borró los sandboxes de
+  validación de `/var/tmp` y quedó `UP_TO_DATE`)
 - **Archivo:** `ops/auto_deploy.sh`, `ops/deploy_immutable_release.sh`.
 - **Origen:** incidente en producción, 2026-12-03 desde las 15:11.
 
@@ -942,7 +943,7 @@ carpetas de deploy más recientes de `/var/tmp` (`AUTO_DEPLOY_KEEP_DEPLOY_TMP`).
 
 ## F-32 — Un ENOSPC deja líneas JSONL cortadas y bloquea los deploys
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (desplegado 2026-12-03, `e89374c`)
 - **Archivo:** escritores de `data/history/*.jsonl` (`history.py`,
   `decision_timeline.py`, `operational_state.py`, `analytics.py`,
   `capital_ledger.py`, `feature_store.py`, `pre_entry_gate_evidence.py`,
@@ -1021,3 +1022,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-10, F-14, S-04 | [PR #16](https://github.com/matias98vega/BinanceBot/pull/16) (v1.12) | Aprobados por el operador: blacklist por 3 SL persistente, reglas de riesgo del ciclo en el Guardian y límite total de 3 posiciones |
 | 2026-12-03 | F-12, F-28, F-29, F-21 (openclaw) | [PR #17](https://github.com/matias98vega/BinanceBot/pull/17) (v1.13) | Deploy solo con exposición cero como política; PnL de cierres SHORT previos; OCO con resultado desconocido y saldo bloqueado; alertas repetidas fuera de openclaw |
 | 2026-12-03 | S-01 (aprobado), F-30; S-02/S-03 sin cambios | [PR #18](https://github.com/matias98vega/BinanceBot/pull/18) (v1.14) | Filtro de volumen con vela cerrada; huérfanos con OCO de resultado desconocido quedan registrados para adopción |
+| 2026-12-03 | F-31 (seguimiento), F-32 | [PR #20](https://github.com/matias98vega/BinanceBot/pull/20) | Limpieza de `/var/tmp` del deploy y appends JSONL seguros ante ENOSPC; `e89374c` desplegado (v1.14) y automatizador reinstalado a las 20:43Z |
