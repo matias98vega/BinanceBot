@@ -71,6 +71,20 @@ class OfflineGuardInstalledTests(unittest.TestCase):
         self.assertEqual(urllib.request.getproxies().get('https'), None)
         self.assertTrue(urllib.request.proxy_bypass('api.binance.com'))
 
+    def test_modules_import_standalone_without_real_keys(self):
+        # F-13: the guard provides dummy keys, so config imports in isolation.
+        import subprocess
+        import sys
+        env = {k: v for k, v in os.environ.items()
+               if k not in ('BINANCE_API_KEY', 'BINANCE_API_SECRET')}
+        # Compare inside the child: a regression must never print a real key.
+        code = ('import offline_guard; offline_guard.install(); import config, os; '
+                'print(os.environ["BINANCE_API_KEY"] == "offline-test")')
+        out = subprocess.run([sys.executable, '-c', code], cwd=os.path.dirname(os.path.abspath(__file__)),
+                             env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, 'child import failed')
+        self.assertEqual(out.stdout.strip().splitlines()[-1], 'True')
+
 
 if __name__ == '__main__':
     unittest.main()

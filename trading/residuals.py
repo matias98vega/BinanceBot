@@ -12,6 +12,14 @@ import version_history
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_STATUS_FILE = os.path.join(BASE_DIR, 'data', 'history', 'residuals_status.json')
+# The real file, captured before tests can patch DEFAULT_STATUS_FILE (audit F-27).
+_PRODUCTION_STATUS_FILE = os.path.abspath(DEFAULT_STATUS_FILE)
+
+
+def _test_write_blocked(path):
+    """Test processes never write the real residual status file (audit F-27)."""
+    import offline_guard
+    return offline_guard.production_write_blocked(path, _PRODUCTION_STATUS_FILE)
 ALERT_THROTTLE_SECONDS = 12 * 3600
 
 
@@ -126,6 +134,9 @@ def _load_strict(path=None):
 
 def _save(data, path=None):
     path = _status_path(path)
+    if _test_write_blocked(path):
+        logging.warning('residual status write skipped in test process path=%s', path)
+        return
     try:
         data = version_history.attach_version_metadata(data)
         os.makedirs(os.path.dirname(path), exist_ok=True)

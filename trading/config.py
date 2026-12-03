@@ -21,6 +21,10 @@ BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE   = _runtime_config.state_file
 TRADES_LOG   = _runtime_config.trades_log
 ANALYSIS_LOG = _runtime_config.analysis_log
+# Real paths, fixed at first import before tests can patch the attributes above
+# (audit F-27): test processes never write them.
+PRODUCTION_TRADES_LOG = os.path.abspath(TRADES_LOG)
+PRODUCTION_ANALYSIS_LOG = os.path.abspath(ANALYSIS_LOG)
 LOCK_FILE    = _runtime_config.lock_file
 
 # ── Alertas ──────────────────────────────────────────────────────────────────

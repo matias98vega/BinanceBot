@@ -87,6 +87,10 @@ class FailPostBalanceClient(FakeBinanceClient):
 
 class PreventiveSpotCloseTests(unittest.TestCase):
     def setUp(self):
+        # Protective OCO lookups poll with real waits (F-13): mock only those.
+        _p = patch('order_idempotency._sleep')
+        _p.start()
+        self.addCleanup(_p.stop)
         self.timeline = patch('decision_timeline.record_event').start()
         self.addCleanup(patch.stopall)
         self.residual_events = []

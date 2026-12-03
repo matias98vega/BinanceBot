@@ -810,6 +810,25 @@ def score_short(symbol, btc_ctx):
 import os as _os
 _DYNAMIC_BL_FILE = _os.path.join(_os.path.dirname(__file__), 'blacklist_dynamic.json')
 
+def _write_dynamic_blacklist(data):
+    """Atomic replace that keeps the release symlink and file mode (audit F-18)."""
+    import json as _json
+    import atomic_persistence
+    text = _json.dumps(data, indent=2)
+    try:
+        mode = _os.stat(_DYNAMIC_BL_FILE).st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    try:
+        atomic_persistence.atomic_write_text(_DYNAMIC_BL_FILE, text, mode=mode)
+    except atomic_persistence.AtomicPersistenceError as exc:
+        # For example a release symlink whose shared target is missing: a plain
+        # write creates it, as before, so the symbol is not lost.
+        __import__('logging').warning('dynamic blacklist atomic write unavailable (%s); plain write', exc)
+        with open(_DYNAMIC_BL_FILE, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+
 def _load_dynamic_blacklist():
     """Carga la blacklist dinámica desde disco y la fusiona con la de config."""
     try:
@@ -835,11 +854,10 @@ def _persist_blacklist(sym, reason):
             data['symbols'].append(sym)
             data['log'].append({'symbol': sym, 'reason': reason,
                                 'added': __import__('time').strftime('%Y-%m-%d %H:%M UTC')})
-            with open(_DYNAMIC_BL_FILE, 'w', encoding='utf-8') as f:
-                _json.dump(data, f, indent=2)
+            _write_dynamic_blacklist(data)
             utils.send_alert(f'⚠️ {sym} agregado a blacklist: {reason}')
-    except Exception:
-        pass
+    except Exception as exc:
+        __import__('logging').warning('dynamic blacklist update failed for %s: %s', sym, exc)
 
 def _remove_from_dynamic_blacklist(sym, reason):
     """Elimina un símbolo de la blacklist dinámica y notifica."""
@@ -853,12 +871,11 @@ def _remove_from_dynamic_blacklist(sym, reason):
                 'symbol': sym, 'reason': reason,
                 'date': __import__('time').strftime('%Y-%m-%d %H:%M UTC')
             })
-            with open(_DYNAMIC_BL_FILE, 'w', encoding='utf-8') as f:
-                _json.dump(data, f, indent=2)
+            _write_dynamic_blacklist(data)
         config.BLACKLIST_SYMBOLS.discard(sym)
         utils.send_alert(f'✅ {sym} rehabilitado desde blacklist: {reason}')
-    except Exception:
-        pass
+    except Exception as exc:
+        __import__('logging').warning('dynamic blacklist update failed for %s: %s', sym, exc)
 
 
 def review_dynamic_blacklist():

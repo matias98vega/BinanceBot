@@ -117,6 +117,8 @@ class CycleRunner:
 
     def _append_preventive_trade_log(self, state, pos, pnl):
         now = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())
+        if utils._test_log_write_blocked(config.TRADES_LOG, config.PRODUCTION_TRADES_LOG):
+            return  # audit F-27: test processes never write the real log
         try:
             with open(config.TRADES_LOG, encoding='utf-8') as existing_log:
                 trade_id = sum(1 for _ in existing_log) + 1
@@ -187,16 +189,16 @@ class CycleRunner:
         except Exception:
             pass
 
-        # â”€â”€ Migrar cooldown_symbols de lista a dict si es necesario â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Migrar cooldown_symbols de lista a dict si es necesario ─────────────
         if isinstance(state.get('cooldown_symbols'), list):
             state['cooldown_symbols'] = {s: 0 for s in state['cooldown_symbols']}
 
-        # â”€â”€ Reset diario â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Reset diario ─────────────────────────────────────────────────────────
         today = time.strftime('%Y-%m-%d', time.gmtime())
         if state.get('pnl_date') != today:
             if state.get('status') == 'paused':
                 state['status'] = 'active'
-                self.out('âœ… Nuevo dÃ­a â€” bot reactivado.')
+                self.out('✅ Nuevo día — bot reactivado.')
             state['pnl_date']            = today
             state['daily_pnl_usdt']      = 0.0
             spot_free = self.binance.get_usdt_spot()
@@ -207,21 +209,21 @@ class CycleRunner:
             state['daily_start_capital'] = spot_free + spot_in_pos + self.binance.get_total_futures()
             state['consec_sl']           = 0
 
-        # â”€â”€ AuditorÃ­a: activos huÃ©rfanos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Auditoría: activos huérfanos ─────────────────────────────────────────
         self.audit_orphans(state)
 
-        # â”€â”€ RevisiÃ³n blacklist dinÃ¡mica (cada 6h) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Revisión blacklist dinámica (cada 6h) ────────────────────────────────
         last_bl_review = state.get('last_bl_review', 0)
         if time.time() - last_bl_review > 21600:  # 6 horas
             rehabilitated = market.review_dynamic_blacklist()
             if rehabilitated:
-                self.out(f'âœ… Rehabilitados desde blacklist: {", ".join(rehabilitated)}')
+                self.out(f'✅ Rehabilitados desde blacklist: {", ".join(rehabilitated)}')
             state['last_bl_review'] = int(time.time())
 
         risk_paused = False
-        # â”€â”€ Pausa global â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Pausa global ─────────────────────────────────────────────────────────
         if state.get('status') == 'paused':
-            self.out(f'â¸ï¸ Bot pausado (lÃ­mite diario). PnL hoy: {state.get("daily_pnl_usdt", 0):+.4f} USDT')
+            self.out(f'⏸️ Bot pausado (límite diario). PnL hoy: {state.get("daily_pnl_usdt", 0):+.4f} USDT')
             operational_state.transition("PAUSED_RISK", state.get("pause_reason") or "RISK_PAUSE", cycle_id=cycle_id, expected_until=state.get("pause_until"), blocking_new_entries=True)
             if not state.get('positions'):
                 self.safe_persist_bot_state(state, system_health='WARNING')
@@ -231,7 +233,7 @@ class CycleRunner:
             # exits, trailing and preventive closes run; entries and rebalance don't.
             risk_paused = True
 
-        # â”€â”€ Circuit breaker: pausa 24h si â‰¥4 SLs consecutivos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Circuit breaker: pausa 24h si ≥4 SLs consecutivos ─────────────────────
         # Unreachable during an active pause before F-04; keep it that way.
         if not risk_paused and state.get('consec_sl', 0) >= 4:
             pause_started_at = int(time.time())
@@ -242,7 +244,7 @@ class CycleRunner:
             state['pause_reason'] = 'daily_stop_loss_limit'
             state['pause_duration_hours'] = 24
             state['pause_sl_count'] = state.get('consec_sl', 0)
-            self.out('â›” Circuit breaker: 4 SLs consecutivos â†’ bot pausado por 24h')
+            self.out('⛔ Circuit breaker: 4 SLs consecutivos → bot pausado por 24h')
             utils.send_alert('⛔ Bot pausado por circuit breaker: 4 SLs consecutivos')
             try:
                 decision_timeline.record_event(
@@ -273,13 +275,13 @@ class CycleRunner:
             # exits, trailing and preventive closes run; entries and rebalance don't.
             risk_paused = True
 
-        # â”€â”€ Verificar si pausa por circuit breaker ya expirÃ³ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Verificar si pausa por circuit breaker ya expiró ───────────────────────
         pause_until = state.get('pause_until', 0)
         if risk_paused:
             pass  # already paused this cycle; expiry is only evaluated when not paused (pre-F-04 semantics)
         elif pause_until > 0 and int(time.time()) < pause_until:
             remaining_h = (pause_until - int(time.time())) / 3600
-            self.out(f'â¸ï¸ Bot pausado (circuit breaker). Restan {remaining_h:.1f}h')
+            self.out(f'⏸️ Bot pausado (circuit breaker). Restan {remaining_h:.1f}h')
             operational_state.transition("PAUSED_RISK", state.get("pause_reason") or "RISK_PAUSE", cycle_id=cycle_id, expected_until=state.get("pause_until"), blocking_new_entries=True)
             if not state.get('positions'):
                 self.safe_persist_bot_state(state, system_health='WARNING')
@@ -289,21 +291,21 @@ class CycleRunner:
             # exits, trailing and preventive closes run; entries and rebalance don't.
             risk_paused = True
         elif pause_until > 0 and int(time.time()) >= pause_until:
-            # Pausa expirÃ³, reactivar
+            # Pausa expiró, reactivar
             state['status'] = 'active'
             state['pause_until'] = 0
             state['consec_sl'] = 0
-            self.out('âœ… Circuit breaker expirado â†’ bot reactivado')
+            self.out('✅ Circuit breaker expirado → bot reactivado')
             utils.save_state(state)
 
-        # â”€â”€ MÃ¡ximo de posiciones abiertas simultÃ¡neas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Máximo de posiciones abiertas simultáneas ──────────────────────────────
         MAX_OPEN_POSITIONS = 3  # con capital ~$50, no diversificar en exceso
         active_positions = state.get('positions', [])
         if len(active_positions) >= MAX_OPEN_POSITIONS:
-            self.out(f'â¸ï¸ MÃ¡ximo de posiciones abiertas ({MAX_OPEN_POSITIONS}). Esperando cierres.')
-            # No retornar â€” igual gestionar posiciones existentes
+            self.out(f'⏸️ Máximo de posiciones abiertas ({MAX_OPEN_POSITIONS}). Esperando cierres.')
+            # No retornar — igual gestionar posiciones existentes
 
-        # â”€â”€ Contexto de mercado (una sola vez) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Contexto de mercado (una sola vez) ───────────────────────────────────
         btc_ctx = market.get_btc_context()
         # A failed BTC read returns placeholder 'neutral' values; never trade or
         # rebalance on them (audit F-08). Open positions are still managed.
@@ -322,7 +324,7 @@ class CycleRunner:
         chg4h   = btc_ctx['change_4h']
         force   = btc_ctx.get('force_mode')
 
-        ctx_emoji = 'ðŸŸ¢' if trend == 'bullish' else ('ðŸ”´' if trend == 'bearish' else 'ðŸŸ¡')
+        ctx_emoji = '🟢' if trend == 'bullish' else ('🔴' if trend == 'bearish' else '🟡')
         self.out(f'{ctx_emoji} Contexto BTC: {trend.upper()} | Precio: ${btc_ctx["btc_price"]:.0f} | 4h: {chg4h:+.2f}%')
         try:
             decision_timeline.record_event(
@@ -335,17 +337,17 @@ class CycleRunner:
         except Exception:
             pass
         if force:
-            self.out(f'âš¡ Modo forzado: {force}')
+            self.out(f'⚡ Modo forzado: {force}')
 
-        # â”€â”€ Rebalanceo de capital segÃºn contexto â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Rebalanceo de capital según contexto ─────────────────────────────────
         if not risk_paused and not btc_unavailable:
             rb_ok, rb_msg = rebalance.rebalance(state, btc_ctx)
             if rb_ok:
                 self.out(rb_msg)
                 utils.send_alert(utils.format_rebalance_alert(rb_msg))
 
-        # â”€â”€ 1. GESTIONAR posiciones activas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        # â”€â”€ 1a. Cierre preventivo por momentum extremo de BTC â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── 1. GESTIONAR posiciones activas ──────────────────────────────────────
+        # ── 1a. Cierre preventivo por momentum extremo de BTC ─────────────────────
         close_shorts, close_longs, close_reason = market.check_btc_momentum_close(btc_ctx)
         sync_preventive_telegram_alert(close_shorts, close_longs, close_reason)
         preventive_deferred_positions = set()
@@ -355,7 +357,7 @@ class CycleRunner:
                 self._reconcile_pending_spot_long(state, pos, cycle_id)
                 recovery_deferred_positions.add(id(pos))
         if close_shorts or close_longs:
-            self.out(f'ðŸš¨ {close_reason}')
+            self.out(f'🚨 {close_reason}')
 
             # Cerrar posiciones afectadas
             for pos in active_positions[:]:
@@ -376,10 +378,10 @@ class CycleRunner:
                     if defer_normal:
                         preventive_deferred_positions.add(id(pos))
 
-            # Recargar lista despuÃ©s de cierres
+            # Recargar lista después de cierres
             active_positions = state.get('positions', [])
 
-        # â”€â”€ 1b. GestiÃ³n normal de posiciones restantes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── 1b. Gestión normal de posiciones restantes ────────────────────────────
         positions_to_keep = []
         position_prices = {}
 
@@ -392,7 +394,7 @@ class CycleRunner:
                 continue
 
             if direction == 'long':
-                # Chequear take profit parcial antes de la gestiÃ³n normal
+                # Chequear take profit parcial antes de la gestión normal
                 self.check_partial_long(pos, state)
                 if is_spot_long_recovery_pending(pos):
                     self.out(f'🚨 {sym}: partial ambiguo; lifecycle normal diferido')
@@ -411,18 +413,18 @@ class CycleRunner:
             if action in ('closed_tp', 'closed_sl', 'closed_manual'):
                 self.handle_close(state, pos, action, price_close, pnl, btc_ctx)
             elif action == 'updated':
-                self.out(f'ðŸ”„ {direction.upper()} {sym} actualizado (trailing stop)')
+                self.out(f'🔄 {direction.upper()} {sym} actualizado (trailing stop)')
                 utils.send_alert(f'⚠️ {direction.upper()} {sym} actualizado: protección/trailing restablecido.')
                 positions_to_keep.append(pos)
             else:
-                # hold â€” mostrar estado
+                # hold — mostrar estado
                 if direction == 'short':
                     upnl = (pos['entry_price'] - price_close) * pos['quantity']
                     sl_dist = (pos['sl'] - price_close) / price_close * 100
-                    self.out(f'  ðŸ“‰ {sym}: ${price_close:.4f} | uPnL: {upnl:+.4f} | SL dist: {sl_dist:.2f}%')
+                    self.out(f'  📉 {sym}: ${price_close:.4f} | uPnL: {upnl:+.4f} | SL dist: {sl_dist:.2f}%')
                 else:
                     upnl = (price_close - pos['entry_price']) * pos['quantity']
-                    self.out(f'  ðŸ“ˆ {sym}: ${price_close:.4f} | uPnL: {upnl:+.4f}')
+                    self.out(f'  📈 {sym}: ${price_close:.4f} | uPnL: {upnl:+.4f}')
                 positions_to_keep.append(pos)
 
         state['positions'] = positions_to_keep
@@ -433,7 +435,7 @@ class CycleRunner:
             utils.save_state(state)
             return
 
-        # â”€â”€ 2. EVALUAR nuevas entradas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── 2. EVALUAR nuevas entradas ────────────────────────────────────────────
         active_symbols = {p['symbol'] for p in positions_to_keep}
         cooldowns      = utils.get_active_cooldowns(state)
         excluded       = active_symbols | cooldowns
@@ -489,14 +491,14 @@ class CycleRunner:
                 expiry = cd_info.get(sym, 0) if isinstance(cd_info, dict) else 0
                 rem_h  = max(0, (expiry - now) / 3600) if expiry else 0
                 cd_strs.append(f'{sym}({rem_h:.1f}h)')
-            self.out(f'â³ Cooldown: {", ".join(cd_strs)}')
+            self.out(f'⏳ Cooldown: {", ".join(cd_strs)}')
 
-        # â”€â”€ Pausa post-SL: saltar entradas por 2 ciclos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Pausa post-SL: saltar entradas por 2 ciclos ───────────────────────────
         skip_cycles = state.get('skip_next_cycles', 0)
         if skip_cycles > 0:
             state['skip_next_cycles'] = skip_cycles - 1
-            self.out(f'â¸ï¸ Pausa post-SL: saltando ciclo de entradas ({skip_cycles} restantes)')
-            # No retornar â€” igual gestionar posiciones existentes, solo no abrir nuevas
+            self.out(f'⏸️ Pausa post-SL: saltando ciclo de entradas ({skip_cycles} restantes)')
+            # No retornar — igual gestionar posiciones existentes, solo no abrir nuevas
             skip_new_entries = True
         else:
             skip_new_entries = False
@@ -523,13 +525,13 @@ class CycleRunner:
 
         market.reset_decision_candidates()
 
-        # â”€â”€ 2a. LONGS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── 2a. LONGS ─────────────────────────────────────────────────────────────
         if long_count < max_longs and force != 'short_only' and not skip_new_entries:
             best_long, descarte_long = market.scan_longs(btc_ctx, excluded_symbols=excluded)
             utils.log_analysis('long', best_long, descarte_long)
 
             if best_long:
-                self.out(f'ðŸ” Candidato LONG: {best_long["symbol"]} score={best_long["score"]} RSI={best_long["rsi"]:.0f} reasons={best_long["reasons"]}')
+                self.out(f'🔍 Candidato LONG: {best_long["symbol"]} score={best_long["score"]} RSI={best_long["rsi"]:.0f} reasons={best_long["reasons"]}')
                 try:
                     decision_timeline.record_signal_evaluated(
                         best_long.get('symbol'), 'LONG', 'LONG signal accepted for open attempt',
@@ -559,22 +561,22 @@ class CycleRunner:
                         utils.send_alert(f'⚠️ {pos["symbol"]}: {pos["protection_warning"]}. Reconciliación de protección pendiente.')
                     utils.send_alert(utils.format_trade_open_alert(pos, best_long, btc_ctx.get('trend')))
                 else:
-                    self.out(f'âš ï¸ LONG no abierto: {msg}')
+                    self.out(f'⚠️ LONG no abierto: {msg}')
                     utils.send_alert(format_open_failure_alert('LONG', best_long['symbol'], msg))
                     # Log detallado para debugging
                     import logging
                     logging.error(f'LONG fallido {best_long["symbol"]}: {msg}')
             else:
-                motivo = descarte_long.get('MERCADO', 'sin candidatos vÃ¡lidos')
+                motivo = descarte_long.get('MERCADO', 'sin candidatos válidos')
                 try:
                     decision_timeline.record_signal_rejected('LONG_SCAN', 'LONG', motivo, cycle_id=cycle_id, details=descarte_long)
                 except Exception:
                     pass
-                # No mostrar en consola si es por modo direccional (ya estÃ¡ en config)
+                # No mostrar en consola si es por modo direccional (ya está en config)
                 if 'modo direccional' not in motivo:
-                    self.out(f'ðŸ” LONG: sin entrada ({motivo})')
+                    self.out(f'🔍 LONG: sin entrada ({motivo})')
 
-        # â”€â”€ 2b. SHORTS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── 2b. SHORTS ────────────────────────────────────────────────────────────
         futures_blocked, futures_block_reason = futures_residuals.has_unprotected_futures_risk()
         if state.get('futures_entries_blocked'):
             futures_blocked = True
@@ -602,7 +604,7 @@ class CycleRunner:
             utils.log_analysis('short', best_short, descarte_short)
 
             if best_short:
-                self.out(f'ðŸ” Candidato SHORT: {best_short["symbol"]} score={best_short["score"]} RSI={best_short["rsi"]:.0f} reasons={best_short["reasons"]}')
+                self.out(f'🔍 Candidato SHORT: {best_short["symbol"]} score={best_short["score"]} RSI={best_short["rsi"]:.0f} reasons={best_short["reasons"]}')
                 try:
                     decision_timeline.record_signal_evaluated(
                         best_short.get('symbol'), 'SHORT', 'SHORT signal accepted for open attempt',
@@ -630,24 +632,24 @@ class CycleRunner:
                     self.out(msg)
                     utils.send_alert(utils.format_trade_open_alert(pos, best_short, btc_ctx.get('trend')))
                 else:
-                    self.out(f'âš ï¸ SHORT no abierto: {msg}')
+                    self.out(f'⚠️ SHORT no abierto: {msg}')
                     utils.send_alert(format_open_failure_alert('SHORT', best_short['symbol'], msg))
                     # Log detallado para debugging
                     import logging
                     logging.error(f'SHORT fallido {best_short["symbol"]}: {msg}')
             else:
-                motivo = descarte_short.get('MERCADO', 'sin candidatos vÃ¡lidos')
+                motivo = descarte_short.get('MERCADO', 'sin candidatos válidos')
                 try:
                     decision_timeline.record_signal_rejected('SHORT_SCAN', 'SHORT', motivo, cycle_id=cycle_id, details=descarte_short)
                 except Exception:
                     pass
-                # No mostrar en consola si es por modo direccional (ya estÃ¡ en config)
+                # No mostrar en consola si es por modo direccional (ya está en config)
                 if 'modo direccional' not in motivo:
-                    self.out(f'ðŸ” SHORT: sin entrada ({motivo})')
+                    self.out(f'🔍 SHORT: sin entrada ({motivo})')
 
         self.safe_log_decision_snapshot(btc_ctx, spot_total_capital, spot_free, fut_free)
 
-        # â”€â”€ Resumen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Resumen ───────────────────────────────────────────────────────────────
         # Recalcular contadores reales (pueden haber cambiado si se abrio nueva posicion)
         long_count_final  = sum(1 for p in state['positions'] if p['direction'] == 'long')
         short_count_final = sum(1 for p in state['positions'] if p['direction'] == 'short')
@@ -802,9 +804,13 @@ class CycleRunner:
             final_operational_state, final_reason = "BLOCKED_RECONCILIATION", gate_status
         elif gate_status == "BLOCKED_EXCHANGE_STATE_UNKNOWN":
             final_operational_state, final_reason = "BLOCKED_EXCHANGE_UNKNOWN", gate_status
+        elif drain.get("active"):
+            # A deploy waits for zero exposure: entries are paused on purpose (audit F-25).
+            # Reconciliation/exchange blocks above stay visible: they keep the drain from ending.
+            final_operational_state, final_reason = "MAINTENANCE", "DEPLOY_DRAIN"
         completed_epoch = time.time()
         completed_at = datetime.fromtimestamp(completed_epoch, timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        transition_event = operational_state.transition(final_operational_state, final_reason, cycle_id=cycle_id, evidence={"gate_status": gate_status, "positions": positions_after}, blocking_new_entries=final_operational_state.startswith("BLOCKED"))
+        transition_event = operational_state.transition(final_operational_state, final_reason, cycle_id=cycle_id, evidence={"gate_status": gate_status, "positions": positions_after}, blocking_new_entries=final_operational_state.startswith("BLOCKED") or final_reason == "DEPLOY_DRAIN")
         operational_state.cycle_completed(
             cycle_id=cycle_id, started_at=cycle_started_at, completed_at=completed_at,
             duration_ms=round((completed_epoch - cycle_started_epoch) * 1000, 3),
@@ -817,7 +823,7 @@ class CycleRunner:
         heartbeat_event = operational_state.heartbeat(
             state=final_operational_state, cycle_id=cycle_id, last_successful_cycle_at=completed_at,
             last_exchange_observation_at=gate_summary.get("observed_at"), positions_managed=positions_after,
-            positions_observed=short_count_observed, new_entries_allowed=final_operational_state not in {"PAUSED_RISK", "BLOCKED_RECONCILIATION", "BLOCKED_EXCHANGE_UNKNOWN"},
+            positions_observed=short_count_observed, new_entries_allowed=final_operational_state not in {"PAUSED_RISK", "BLOCKED_RECONCILIATION", "BLOCKED_EXCHANGE_UNKNOWN", "MAINTENANCE"},
             pause_until=state.get("pause_until"), guardian_status=(bot_state_payload or {}).get("system", {}).get("guardian"),
             pre_entry_gate_mode=gate_summary.get("mode"),
         )
@@ -850,11 +856,11 @@ class CycleRunner:
                 system_health='OK',
             )
 
-        # â”€â”€ Limpieza semanal de polvo â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Limpieza semanal de polvo ─────────────────────────────────────────────────────
         if not any(is_spot_long_recovery_pending(pos) for pos in state.get('positions', [])):
             self.maybe_clean_dust(state)
 
         utils.save_state(state)
 
 
-        # â”€â”€ Helpers internos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Helpers internos ──────────────────────────────────────────────────────────

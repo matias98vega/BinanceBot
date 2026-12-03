@@ -81,6 +81,11 @@ def _executed_qty(order):
         return 0.0
 
 
+def _sleep(seconds):
+    """Default wait between lookups; tests patch this, not ``time.sleep``."""
+    time.sleep(seconds)
+
+
 def resolve_ambiguous(lookup, client_id, *, sleep=None, polls=3, delays=(2, 3, 3)):
     """Look an ambiguous order up by client id. Returns (status, order).
 
@@ -88,7 +93,7 @@ def resolve_ambiguous(lookup, client_id, *, sleep=None, polls=3, delays=(2, 3, 3
     reported absent twice in a row (Binance may expose a new order with a small
     delay) before it is treated as never placed.
     """
-    sleep = sleep or time.sleep
+    sleep = sleep or _sleep
     absent_reads = 0
     last_order = None
     for attempt in range(polls):
@@ -167,7 +172,7 @@ def find_order_list(client, list_client_id, *, ambiguous=True, sleep=None, delay
     error the list may appear with a delay, so it is read up to len(delays)+1
     times; after a definitive rejection one read is enough.
     """
-    sleep = sleep or time.sleep
+    sleep = sleep or _sleep
     reads = (0,) + tuple(delays) if ambiguous else (0,)
     last_error = None
     for delay in reads:

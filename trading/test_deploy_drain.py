@@ -45,7 +45,7 @@ class DrainStatusTests(unittest.TestCase):
 
 
 class CycleDrainTests(unittest.TestCase):
-    def _run_cycle(self, flag_path):
+    def _run_cycle(self, flag_path, gate_status=None):
         binance = Mock()
         binance.get_usdt_spot.return_value = 100.0
         binance.get_usdt_futures.return_value = 100.0
@@ -57,6 +57,8 @@ class CycleDrainTests(unittest.TestCase):
             'status': 'active', 'positions': [], 'pnl_date': time.strftime('%Y-%m-%d', time.gmtime()),
             'last_bl_review': time.time(), 'total_pnl_usdt': 0.0, 'daily_pnl_usdt': 0.0,
         }
+        if gate_status:
+            state['_last_pre_entry_gate'] = {'status': gate_status}
         runner = cycle_runner.CycleRunner(
             out_fn=Mock(), analytics=Mock(), binance=binance,
             safe_log_open_fn=Mock(), safe_log_close_fn=Mock(),
@@ -89,7 +91,7 @@ class CycleDrainTests(unittest.TestCase):
                                              return_value=(False, '')))
             stack.enter_context(patch.object(cycle_runner.futures_reconciliation, 'collect_open_orders',
                                              return_value={}))
-            stack.enter_context(patch.object(cycle_runner.operational_state, 'transition'))
+            self.transition = stack.enter_context(patch.object(cycle_runner.operational_state, 'transition'))
             stack.enter_context(patch.object(cycle_runner.operational_state, 'cycle_completed'))
             stack.enter_context(patch.object(cycle_runner.operational_state, 'heartbeat'))
             stack.enter_context(patch.object(cycle_runner.bot_state, 'persist_bot_state'))
@@ -104,12 +106,25 @@ class CycleDrainTests(unittest.TestCase):
             scan_longs, scan_shorts = self._run_cycle(flag)
         scan_longs.assert_not_called()
         scan_shorts.assert_not_called()
+        # F-25: the pause is visible as an operational reason, not IDLE_NO_SIGNAL.
+        args, kwargs = self.transition.call_args
+        self.assertEqual(args[:2], ('MAINTENANCE', 'DEPLOY_DRAIN'))
+        self.assertTrue(kwargs['blocking_new_entries'])
+
+    def test_blocking_gate_status_stays_visible_during_drain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = os.path.join(tmp, 'drain')
+            open(flag, 'w').close()
+            self._run_cycle(flag, gate_status='BLOCKED_ORPHAN_POSITION')
+        self.assertEqual(self.transition.call_args.args[:2],
+                         ('BLOCKED_RECONCILIATION', 'BLOCKED_ORPHAN_POSITION'))
 
     def test_without_drain_entries_are_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
             scan_longs, scan_shorts = self._run_cycle(os.path.join(tmp, 'absent'))
         scan_longs.assert_called_once()
         scan_shorts.assert_called_once()
+        self.assertEqual(self.transition.call_args.args[:2], ('IDLE_NO_SIGNAL', 'NO_SIGNAL'))
 
     def test_stale_drain_does_not_block_entries(self):
         with tempfile.TemporaryDirectory() as tmp:

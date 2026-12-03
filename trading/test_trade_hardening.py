@@ -27,6 +27,12 @@ def _http_error(body):
 
 
 class TradeHardeningTests(unittest.TestCase):
+    def setUp(self):
+        # Protective OCO lookups poll with real waits (F-13): mock only those.
+        _p = patch('order_idempotency._sleep')
+        _p.start()
+        self.addCleanup(_p.stop)
+
     def test_capacity_reject_short_at_limit(self):
         state = {'positions': [{'direction': 'short'}, {'direction': 'short'}]}
         ok, msg, count, limit = utils.validate_position_capacity(state, 'short', 2)

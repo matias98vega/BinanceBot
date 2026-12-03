@@ -357,6 +357,6 @@ Propiedades:
 
 - `trading/orchestration/` agrupa la logica interna del ciclo. El resto de modulos de `trading/` representan componentes funcionales independientes.
 - `state.json` puede desalinearse del exchange si hay cierres externos, fallos parciales o ejecuciones manuales.
-- `binance_client.py` ya centraliza el acceso a Binance, pero todavia falta implementar clientes alternativos como `FakeBinanceClient`, `ReplayBinanceClient`, `PaperBinanceClient` y `ShadowBinanceClient`.
+- `binance_client.py` ya centraliza el acceso a Binance. `FakeBinanceClient` (`trading/testing/fake_binance_client.py`) existe para tests offline; todavia falta implementar `ReplayBinanceClient`, `PaperBinanceClient` y `ShadowBinanceClient`.
 - Los JSONL no tienen una politica formal de retencion.
 - Hay documentos legacy dentro de `trading/` que ahora apuntan a docs canonicas.

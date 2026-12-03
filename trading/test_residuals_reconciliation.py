@@ -197,5 +197,45 @@ class SpotResidualReconciliationTests(unittest.TestCase):
         self.assertEqual(record_event.call_args.kwargs['event'], 'spot_residual_stale_cleared')
 
 
+class ResidualStatusTestGuardTests(unittest.TestCase):
+    def test_real_status_file_is_never_written_by_tests(self):
+        # Audit F-27: a test that reaches residuals unmocked must not touch real data.
+        real = residuals._PRODUCTION_STATUS_FILE
+        existed = os.path.exists(real)
+        before = os.stat(real).st_mtime_ns if existed else None
+        with patch('builtins.open') as opened:
+            residuals._save({'x': 1})
+        opened.assert_not_called()
+        self.assertEqual(os.path.exists(real), existed)
+        if existed:
+            self.assertEqual(os.stat(real).st_mtime_ns, before)
+
+    def test_other_real_runtime_files_are_guarded(self):
+        import futures_reconciliation
+        import offline_guard
+        import utils
+        self.assertTrue(offline_guard.production_write_blocked(
+            futures_reconciliation.DEFAULT_STATUS_FILE, futures_reconciliation._PRODUCTION_STATUS_FILE))
+        with patch('builtins.open') as opened:
+            futures_reconciliation._write_json(futures_reconciliation._PRODUCTION_STATUS_FILE, {'x': 1})
+            with patch.object(utils.config, 'TRADES_LOG', utils._PRODUCTION_TRADES_LOG), \
+                 patch.object(utils.config, 'ANALYSIS_LOG', utils._PRODUCTION_ANALYSIS_LOG):
+                utils.log_trade(1, 'BTCUSDT', 'long', 'WIN', 1.0, 11.0)
+                utils.log_analysis('long', None, {'MERCADO': 'fixture'})
+        opened.assert_not_called()
+
+    def test_production_write_guard_needs_a_test_process(self):
+        import offline_guard
+        with patch.object(offline_guard, 'is_test_process', return_value=False):
+            self.assertFalse(offline_guard.production_write_blocked('/x/a.json', '/x/a.json'))
+        self.assertFalse(offline_guard.production_write_blocked('/x/b.json', '/x/a.json'))
+
+    def test_patched_paths_still_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'residuals_status.json')
+            residuals._save({'x': 1}, path)
+            self.assertTrue(os.path.exists(path))
+
+
 if __name__ == '__main__':
     unittest.main()

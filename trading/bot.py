@@ -1,7 +1,7 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 Orquestador principal del bot de trading.
-Corre cada 10 min via cron. Gestiona longs (spot) y shorts (futures) simultÃ¡neamente.
+Corre cada 10 min via cron. Gestiona longs (spot) y shorts (futures) simultáneamente.
 """
 import sys, os, time, json
 try:
@@ -56,7 +56,7 @@ def _safe_persist_bot_state(state, btc_ctx=None, spot_real=None, futures_real=No
 def main():
     lock = utils.acquire_lock()
     if not lock:
-        print('âš ï¸ Ya hay una instancia corriendo. Saliendo.')
+        print('⚠️ Ya hay una instancia corriendo. Saliendo.')
         sys.exit(0)
     try:
         _run()
