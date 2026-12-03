@@ -336,7 +336,15 @@ solo al morir el proceso.
   el `flock`. `healthcheck` interpreta un lock vacío como `ABSENT`.
 - **Por qué alcanza:** el kernel libera `flock` cuando el proceso muere, así
   que un lock "stale" no puede bloquear; el pid adentro es solo informativo.
-- **Prevención:** `trading/test_process_lock.py` (2 de 6 casos fallaban con el
+- **Ajuste por revisión:** como el archivo ahora es permanente, puede haberlo
+  creado otro usuario (por ejemplo un script de mantenimiento con `sudo`). Un
+  archivo existente se abre sin `O_CREAT` (que `protected_regular` rechaza en
+  `/tmp` para archivos ajenos) y, si no hay permiso de escritura, en solo
+  lectura: `flock` funciona igual, solo se omite el pid informativo.
+- **Transición:** el código anterior a v1.9 todavía borra el lock. La carrera
+  queda cerrada cuando bot y Guardian corren v1.9 (el deploy cambia ambos a la
+  vez).
+- **Prevención:** `trading/test_process_lock.py` (2 de 7 casos fallaban con el
   código anterior: el robo de un lock vacío y el borrado al liberar).
 
 ## F-10 — Auto-blacklist "3 SL en 5 días" no persiste
@@ -373,8 +381,10 @@ bajo `BINANCEBOT_TEST_MODE`) que haga fallar cualquier conexión saliente.
 - **Qué:** los tests de la página `capital` mockean
   `reconcile_capital_ledger.observe_capital` (observación incompleta, como
   cuando Binance no responde). Además, `trading/offline_guard.py` bloquea toda
-  conexión saliente no local en procesos de test; lo instala `config.py` al
-  importarse, así que cubre cualquier test que toque el cliente.
+  conexión saliente no local en procesos de test; lo instala
+  `config_loader.py` al importarse (lo usan `config.py`, Telegram y el
+  dashboard), así que cubre cualquier test que toque un cliente. Una conexión
+  bloqueada falla al instante, sin los reintentos con espera de `_urlopen`.
 - **Por qué no `sitecustomize.py`:** Python solo lo carga si la raíz del repo
   está en `sys.path` al arrancar; con `python -m unittest discover -s trading`
   no ocurre (se verificó: carga el `sitecustomize` del sistema).

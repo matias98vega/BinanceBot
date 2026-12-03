@@ -242,6 +242,11 @@ def _is_unsafe_to_resend(req_or_url):
     return False
 
 
+def _blocked_by_offline_guard(error):
+    import offline_guard
+    return isinstance(getattr(error, 'reason', error), offline_guard.OfflineTestNetworkError)
+
+
 def _urlopen(req_or_url, timeout=10):
     # Rate-limit responses (429/418) are rejections and stay retryable.
     non_idempotent = _is_unsafe_to_resend(req_or_url)
@@ -272,6 +277,8 @@ def _urlopen(req_or_url, timeout=10):
                 raise  # errores 4xx (bad request, etc.) no tiene sentido reintentar
         except (urllib.error.URLError, socket.timeout, OSError) as e:
             last_err = e
+            if _blocked_by_offline_guard(e):
+                raise  # test sin mock (F-11): fallar ya, sin backoff
             if non_idempotent:
                 raise  # resultado desconocido: el caller lo resuelve
             if attempt < config.NET_RETRIES:
@@ -1164,6 +1171,29 @@ def _write_lock_info(lock_fd):
     lock_fd._lock_pid = os.getpid()
 
 
+def _open_lock_file(path):
+    """Open the permanent lock file, returning (file, writable).
+
+    The file outlives every run, so it may have been created by another user
+    (for example a maintenance script run with sudo). An existing file is
+    opened without O_CREAT, which /tmp's protected_regular would refuse for
+    a file we do not own, and falls back to read-only: ``flock`` only needs
+    an open descriptor, so the mutual exclusion still holds.
+    """
+    if os.name == 'nt':
+        return open(path, 'a+', encoding='utf-8'), True
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            return _open_lock_file(path)
+    except PermissionError:
+        return os.fdopen(os.open(path, os.O_RDONLY), 'r', encoding='utf-8'), False
+    return os.fdopen(fd, 'r+', encoding='utf-8'), True
+
+
 def acquire_lock():
     """Take the process-wide bot/Guardian lock, or return None if it is held.
 
@@ -1176,14 +1206,19 @@ def acquire_lock():
     lock_dir = os.path.dirname(config.LOCK_FILE)
     if lock_dir:
         os.makedirs(lock_dir, exist_ok=True)
-    lock_fd = open(config.LOCK_FILE, 'a+', encoding='utf-8')
+    lock_fd, writable = _open_lock_file(config.LOCK_FILE)
     try:
         lock_fd.seek(0)
         if os.name == 'nt':
             msvcrt.locking(lock_fd.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        _write_lock_info(lock_fd)
+        if writable:
+            _write_lock_info(lock_fd)
+        else:
+            logging.warning('LOCK file %s is not writable by this user; locked without holder info',
+                            config.LOCK_FILE)
+            lock_fd._lock_pid = None
         return lock_fd
     except (BlockingIOError, OSError):
         lock_fd.close()

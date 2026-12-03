@@ -77,6 +77,27 @@ class ProcessLockTests(unittest.TestCase):
         self.addCleanup(utils.release_lock, again)
         self.assertIsNotNone(again)
 
+    def test_file_owned_by_another_user_is_still_lockable(self):
+        # A maintenance run as another user left the permanent file behind;
+        # opening it read-write is refused but flock still works read-only.
+        with open(self.path, 'w', encoding='utf-8'):
+            pass
+        real_open = os.open
+
+        def refuse_write(path, flags, *args):
+            if path == self.path and flags & os.O_RDWR:
+                raise PermissionError(13, 'Permission denied', path)
+            return real_open(path, flags, *args)
+
+        with patch.object(utils.os, 'open', side_effect=refuse_write):
+            lock = utils.acquire_lock()
+        self.assertIsNotNone(lock)
+        self.assertIsNone(utils.acquire_lock())
+        utils.release_lock(lock)
+        again = utils.acquire_lock()
+        self.addCleanup(utils.release_lock, again)
+        self.assertIsNotNone(again)
+
     def test_release_none_is_a_noop(self):
         utils.release_lock(None)
 

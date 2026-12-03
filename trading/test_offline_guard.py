@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 os.environ.setdefault('BINANCE_API_KEY', 'test')
 os.environ.setdefault('BINANCE_API_SECRET', 'test')
 
-import config  # noqa: F401  (installs the guard)
+import config_loader  # noqa: F401  (installs the guard)
 import offline_guard
 
 
@@ -57,6 +57,15 @@ class OfflineGuardInstalledTests(unittest.TestCase):
         client = socket.create_connection(server.getsockname(), timeout=2)
         client.close()
 
+
+    def test_binance_client_fails_fast_without_backoff(self):
+        import time
+        import utils
+        started = time.monotonic()
+        with self.assertRaises(Exception) as caught:
+            utils._urlopen('https://api.binance.com/api/v3/time', timeout=1)
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertTrue(utils._blocked_by_offline_guard(caught.exception))
 
 if __name__ == '__main__':
     unittest.main()

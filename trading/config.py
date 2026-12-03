@@ -7,9 +7,6 @@ Todos los parámetros ajustables están acá.
 # ── API ──────────────────────────────────────────────────────────────────────
 import os, json
 from config_loader import load_config
-import offline_guard
-
-offline_guard.install_if_test_process()  # audit F-11: tests never reach Binance
 
 _runtime_config = load_config(require_api=True)
 

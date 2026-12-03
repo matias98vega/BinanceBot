@@ -1,7 +1,7 @@
 """Block outbound network access from test processes (audit F-11).
 
 Some tests reached the real Binance API (signed account reads when the VPS
-``.env`` was loaded) through code paths nobody mocked. Importing ``config``
+``.env`` was loaded) through code paths nobody mocked. Importing ``config_loader``
 installs this guard whenever the process is a test run, so any such leak
 fails fast and loudly instead of talking to the exchange.
 
