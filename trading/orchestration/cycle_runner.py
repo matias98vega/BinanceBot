@@ -8,6 +8,7 @@ import bot_state
 import capital_manager
 import config
 import decision_timeline
+import deploy_drain
 import futures_reconciliation
 import futures_residuals
 import feature_registry
@@ -469,6 +470,23 @@ class CycleRunner:
             skip_new_entries = True
         else:
             skip_new_entries = False
+
+        # Deploy pendiente: no abrir posiciones nuevas para que el bot quede sin
+        # exposición y el deploy automático pueda avanzar. Las posiciones abiertas
+        # se siguen gestionando normalmente.
+        drain = deploy_drain.drain_status()
+        if drain['active']:
+            skip_new_entries = True
+            self.out('Deploy pendiente: sin entradas nuevas hasta cerrar las posiciones abiertas')
+            try:
+                decision_timeline.record_event(
+                    'deploy_drain_skip_entries',
+                    'New entries skipped while a deploy waits for zero exposure',
+                    category='RISK', level='INFO', cycle_id=cycle_id,
+                    details={'age_seconds': drain['age_seconds']},
+                )
+            except Exception:
+                pass
 
         market.reset_decision_candidates()
 

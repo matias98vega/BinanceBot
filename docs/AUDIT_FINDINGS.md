@@ -55,6 +55,8 @@ Severidad:
 | F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
 | F-22 | Baja | ABIERTO | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
 | F-23 | Media | ABIERTO | Creación de OCO de protección sin id idempotente |
+| F-24 | Crítica | RESUELTO (PR pendiente de merge) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
+| F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -326,6 +328,13 @@ espera solo a que no haya posiciones abiertas y despliega sin intervención
 manual, así que ya no hace falta vigilar el momento. El acoplamiento de fondo
 sigue pendiente: hoy no se puede desplegar con posiciones abiertas.
 
+**Mitigación adicional (2026-12-03).** En producción el bot casi nunca quedaba
+en cero, porque abría otra posición apenas se liberaba un lugar. Desde v1.9,
+mientras hay un deploy pendiente, el ciclo no abre entradas nuevas
+(`trading/deploy_drain.py`, aviso `/run/binancebot-deploy-drain`) y el bot se
+vacía solo. El aviso vence a la hora y el automatizador lo retira si el deploy
+falla o queda bloqueado.
+
 ## F-13 — Tests dependientes del orden y con `sleep` reales
 
 - **Severidad:** Baja · **Estado:** ABIERTO
@@ -480,6 +489,62 @@ o `recovery_pending`, en lugar de reconocer la OCO existente.
 resultado ambiguo, consultar `GET /api/v3/orderList` por ese id antes de
 reintentar, con el mismo patrón de `order_idempotency`.
 
+## F-24 — Parcial LONG con comisión en el activo base queda trabado y sin protección
+
+- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Archivo:** `trading/partial_spot_long.py` (`attempt_partial_long_spot`,
+  `reconcile_pending_partial_long_spot`).
+- **Origen:** incidente en producción, detectado el 2026-12-03 en el VPS.
+
+**Problema.** Cuando la cuenta paga las comisiones con el mismo activo de la
+posición (BNB en BNBUSDT), tras la venta parcial el saldo baja por la cantidad
+ejecutada **más** la comisión. Ambas comprobaciones exigían
+`saldo == saldo_anterior − ejecutado` exacto, así que la parcial se marcaba
+`BALANCE_EXECUTION_MISMATCH` / `BALANCE_OR_ORDER_MISMATCH` para siempre.
+
+**Evidencia (producción).** `long_BNBUSDT_1796142975`: venta parcial de 0.017
+BNB ejecutada a 566.12 (orden 13132376373), comisión 0.00001275 BNB. El saldo
+real 0.01783954 = 0.03485229 − 0.017 − 0.00001275, exacto. La OCO original se
+canceló para la parcial y la nueva nunca se colocó: la posición quedó **sin
+protección en el exchange durante más de 33 horas**, el ciclo difería su
+gestión y el Guardian la salteaba. Además bloqueaba el deploy automático,
+que espera cero posiciones.
+
+### Resolución
+
+- **Qué:** la comisión cobrada en el propio activo de la posición se lee de los
+  trades de esa orden (`GET /api/v3/myTrades` por `orderId`) y se suma antes de
+  comparar o de probar el remanente. Si esa lectura falla se usa 0, es decir,
+  la comprobación estricta anterior (falla cerrada).
+- **Revisión independiente:** si la cuenta no tiene saldo extra del activo,
+  la comisión sale de la propia posición y la OCO por el remanente completo
+  sería rechazada. Ahora se protege lo realmente libre (redondeado al paso),
+  solo cuando el faltante se explica por esa comisión; cualquier otro
+  faltante sigue bloqueando. La lectura de la comisión se reintenta una vez si
+  el trade todavía no aparece.
+- **Prevención:** `trading/test_partial_spot_base_fee.py` reproduce el caso con
+  los números de producción: parcial con comisión en el activo base protegida,
+  reconciliación de una posición ya trabada, y ambos caminos sin evidencia de
+  comisión que siguen bloqueados. Los 2 casos de éxito fallaban con el código
+  anterior. El `FakeBinanceClient` puede cobrar la comisión de venta en el
+  activo base y filtra `myTrades` por `orderId`.
+- **Versionado:** incluido en `v1.9-idempotent-entry-orders`, todavía no
+  desplegada.
+- **Posición actual:** no se destraba sola con la v1.7 en producción y, a su
+  vez, impide desplegar la corrección. Requiere una acción puntual autorizada
+  por el operador.
+
+## F-25 — El vaciado previo al deploy no se ve en Telegram ni en BotState
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Origen:** revisión independiente del PR #7.
+
+**Problema.** Mientras el bot no abre entradas por un deploy pendiente, el
+ciclo termina como `IDLE_NO_SIGNAL` y Telegram no explica la pausa.
+
+**Corrección propuesta.** Reflejarlo en el estado operativo (por ejemplo
+`operational_reason=DEPLOY_DRAIN`) y mostrarlo en Diagnóstico.
+
 ---
 
 ## Observaciones de estrategia
@@ -507,3 +572,5 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
 | 2026-12-01 | F-19, F-20 | [PR #5](https://github.com/matias98vega/BinanceBot/pull/5) | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |
 | 2026-12-03 | F-03 | [PR #6](https://github.com/matias98vega/BinanceBot/pull/6) | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |
+| 2026-12-03 | F-24 | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Parcial LONG con comisión en el activo base: reconciliación correcta en vez de bloqueo sin protección |
+| 2026-12-03 | F-12 (mitigación) | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Vaciado de entradas mientras un deploy espera cero exposición |

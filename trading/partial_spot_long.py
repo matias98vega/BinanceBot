@@ -239,6 +239,40 @@ def _restore_snapshot(client, pos, snapshot, quantity, filters, price):
     return {'restored': True, 'quantity': float(normalized), 'payload': payload}
 
 
+def _base_asset_commission(client, symbol, asset, order_id):
+    """Commission charged in the position's own asset for one order.
+
+    When the account pays fees in the traded asset itself (for example BNB fees
+    on BNBUSDT), the asset balance drops by executed quantity plus that fee.
+    Returns Decimal('0') when it cannot be read, which keeps the previous
+    strict (fail-closed) balance comparison (audit F-24).
+    """
+    if order_id in (None, ''):
+        return Decimal('0')
+    trades = []
+    for attempt in range(2):
+        try:
+            trades = client.spot_signed('GET', '/api/v3/myTrades', {'symbol': symbol, 'orderId': order_id})
+        except Exception:
+            return Decimal('0')
+        if isinstance(trades, list) and any(
+                isinstance(t, dict) and str(t.get('orderId')) == str(order_id) for t in trades):
+            break
+        if attempt == 0:
+            time.sleep(1)  # a fresh trade may be indexed a moment after the order
+    total = Decimal('0')
+    for trade in trades if isinstance(trades, list) else []:
+        if not isinstance(trade, dict) or str(trade.get('orderId')) != str(order_id):
+            continue
+        if str(trade.get('commissionAsset') or '').upper() != asset:
+            continue
+        fee = _decimal(trade.get('commission'))
+        if fee is None or fee < 0:
+            return Decimal('0')
+        total += fee
+    return total
+
+
 def _fill_evidence(order, client_order_id, requested, symbol=None):
     order = order if isinstance(order, dict) else {}
     executed = _decimal(order.get('executedQty')) or Decimal('0')
@@ -406,8 +440,11 @@ def attempt_partial_long_spot(client, pos, price):
         _mark_unprotected(pos, managed, 'POST_BALANCE_UNKNOWN', exc)
         return _result('POST_BALANCE_UNKNOWN', post_error=post_error, lookup_error=lookup_error)
 
+    # A fee charged in the position's own asset lowers the balance on top of
+    # the executed quantity; add it back before proving the remainder (F-24).
+    base_fee = _base_asset_commission(client, symbol, asset, evidence['order_id'])
     provable_remaining = normalize_quantity_to_step(
-        min(managed, max(after['total'] - excess_inventory, Decimal('0'))), market_step,
+        min(managed, max(after['total'] + base_fee - excess_inventory, Decimal('0'))), market_step,
     )
     if not evidence['attributable']:
         if deterministic_failure and provable_remaining == managed and snapshot:
@@ -432,7 +469,12 @@ def attempt_partial_long_spot(client, pos, price):
         _mark_unprotected(pos, min(provable_remaining, exact_remaining), 'BALANCE_EXECUTION_MISMATCH', 'fresh balance disagrees with fill')
         return _result('BALANCE_EXECUTION_MISMATCH', sell_payload=sell_payload)
 
-    operable_remaining, residual_details = _normalize(exact_remaining, filters, px, market=False)
+    # If the fee was paid from the managed remainder (no spare base inventory),
+    # protect what is actually free; the sub-step fee shortfall stays residual.
+    protectable = exact_remaining
+    if 0 < exact_remaining - after['free'] <= base_fee:
+        protectable = after['free']
+    operable_remaining, residual_details = _normalize(protectable, filters, px, market=False)
     restore = None
     residual_recorded = False
     if operable_remaining > 0:
@@ -531,7 +573,8 @@ def reconcile_pending_partial_long_spot(client, pos):
         recovery['status'] = 'EXECUTION_STEP_MISMATCH'
         return _result('EXECUTION_STEP_MISMATCH')
     remaining = remaining_after_execution(managed, executed, market_step)
-    if balance['total'] != total_before - executed:
+    base_fee = _base_asset_commission(client, symbol, asset, order.get('orderId'))
+    if balance['total'] + base_fee != total_before - executed:
         recovery['status'] = 'BALANCE_OR_ORDER_MISMATCH'
         return _result('BALANCE_OR_ORDER_MISMATCH')
 
@@ -540,9 +583,13 @@ def reconcile_pending_partial_long_spot(client, pos):
         recovery['status'] = 'ORDER_STILL_PARTIALLY_FILLED'
         return _result('ORDER_STILL_PARTIALLY_FILLED', remaining_quantity=float(remaining))
 
-    if balance['free'] < remaining or open_orders:
+    # A fee charged in the base asset may have been paid from the managed
+    # remainder itself; only that exact, fee-sized shortfall is accepted.
+    shortfall = max(remaining - balance['free'], Decimal('0'))
+    if open_orders or shortfall > base_fee:
         recovery['status'] = 'BALANCE_OR_ORDER_MISMATCH'
         return _result('BALANCE_OR_ORDER_MISMATCH')
+    protect_target = remaining - shortfall
 
     if status in {'REJECTED', 'CANCELED', 'EXPIRED'} and executed == 0:
         snapshot = recovery.get('oco_snapshot')
@@ -564,7 +611,7 @@ def reconcile_pending_partial_long_spot(client, pos):
         recovery['status'] = 'ORDER_EXECUTION_UNRESOLVED'
         return _result('ORDER_EXECUTION_UNRESOLVED')
 
-    operable, details = _normalize(remaining, filters, price, market=False)
+    operable, details = _normalize(protect_target, filters, price, market=False)
     if operable <= 0:
         try:
             residuals.handle_unprotectable_spot_residual(
@@ -576,7 +623,9 @@ def reconcile_pending_partial_long_spot(client, pos):
         recovery['status'] = 'DUST_RESIDUAL_PENDING'
         pos['quantity'] = float(remaining)
         return _result('DUST_RESIDUAL_PENDING', remaining_quantity=float(remaining))
-    if operable != remaining:
+    lot_step = _filters(filters, market=False)[0]
+    expected = remaining if shortfall == 0 else normalize_quantity_to_step(protect_target, lot_step)
+    if operable != expected:
         recovery['status'] = 'OCO_NOT_EXACT'
         return _result('OCO_NOT_EXACT', remaining_quantity=float(remaining))
     payload = recovery.get('success_oco_payload')

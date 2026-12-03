@@ -15,7 +15,9 @@ root de `ops/auto_deploy.sh`) cada 10 minutos. En cada corrida:
 4. Avanza `main` por fast-forward.
 5. Si `state.json` tiene alguna posición abierta (o no se puede leer),
    espera: avisa una vez por commit ("Deploy pendiente") y reintenta en la
-   próxima corrida.
+   próxima corrida. Mientras espera, mantiene `/run/binancebot-deploy-drain`;
+   el bot (desde v1.9, `trading/deploy_drain.py`) no abre posiciones nuevas,
+   sigue gestionando las abiertas y así queda en cero exposición.
 6. Con cero posiciones, ejecuta `ops/deploy_immutable_release.sh`, que
    mantiene sus propios controles: validación aislada, chequeo GET-only fresco
    antes del cutover, verificación de 3 ciclos y rollback automático.
@@ -36,6 +38,14 @@ El servicio corre con `HOME=/root`, sin límite de tiempo (el deploy tiene sus
 propias esperas acotadas y su rollback; cortarlo a mitad sería peor) y
 habilita `safe.directory` solo para la carpeta del repositorio, para que git
 acepte trabajar como root sobre una carpeta de `binancebot`.
+
+El aviso de vaciado se borra al desplegar, cuando el deploy falla o queda
+bloqueado, y a partir del sexto intento bloqueado. Además, una misma versión
+nunca mantiene las entradas pausadas más de 24 horas: si el bot no logra
+quedar en cero en ese plazo, el automatizador reanuda las entradas y avisa
+como CRITICAL ("Deploy bloqueado"). El bot ignora un aviso que
+no se renovó en la última hora, así que un automatizador detenido nunca frena
+el trading.
 
 No envía órdenes, no modifica el estado del bot y no tiene modo forzado.
 

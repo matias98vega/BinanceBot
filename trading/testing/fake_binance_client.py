@@ -149,9 +149,17 @@ class FakeBinanceClient:
             if asset['free'] < qty:
                 raise FakeBinanceError('Account has insufficient balance', -2010)
             asset['free'] -= qty
-            quote_fee = notional * self.state.fee_rate
-            quote['free'] += notional - quote_fee
-            commission_asset, commission = 'USDT', quote_fee
+            if symbol in self.state.base_asset_sell_fee_symbols:
+                base_fee = qty * self.state.fee_rate
+                if asset['free'] < base_fee:
+                    raise FakeBinanceError('Account has insufficient balance', -2010)
+                asset['free'] -= base_fee
+                quote['free'] += notional
+                commission_asset, commission = self._asset(symbol), base_fee
+            else:
+                quote_fee = notional * self.state.fee_rate
+                quote['free'] += notional - quote_fee
+                commission_asset, commission = 'USDT', quote_fee
         else:
             raise FakeBinanceError('Unsupported side', -1100)
         order_id = self.state.order_id()
@@ -298,7 +306,9 @@ class FakeBinanceClient:
         if (method, path) == ('GET', '/api/v3/openOrders'):
             return [deepcopy(o) for o in self.state.orders.values() if o['status'] in ('NEW', 'PARTIALLY_FILLED') and (not params.get('symbol') or o['symbol'] == params['symbol'])]
         if (method, path) == ('GET', '/api/v3/myTrades'):
-            return [deepcopy(t) for t in self.state.trades if t['symbol'] == params['symbol']][-int(params.get('limit', 500)):]
+            rows = [t for t in self.state.trades if t['symbol'] == params['symbol']
+                    and (params.get('orderId') in (None, '') or str(t['orderId']) == str(params['orderId']))]
+            return [deepcopy(t) for t in rows][-int(params.get('limit', 500)):]
         if method == 'DELETE' and path == '/api/v3/orderList': return self._cancel_oco(params)
         if method == 'DELETE' and path == '/api/v3/order': return self._cancel_order(params)
         if (method, path) == ('POST', '/sapi/v1/asset/transfer'): return self._transfer(params)
