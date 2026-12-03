@@ -83,7 +83,7 @@ class CapabilityHistoryTests(unittest.TestCase):
         report = check_version_consistency.validate(trades_path='/missing', commit_checker=lambda commit: True)
         self.assertTrue(report['feature_schema_independent'])
         self.assertIsNone(report['deployed_model_version'])
-        self.assertEqual('v1.10-long-oco-protection-recovery', version_history.current_version())
+        self.assertEqual('v1.11-protective-order-idempotency', version_history.current_version())
 
     def test_partial_spot_quantity_safety_references_behavior_commit(self):
         capability = next(
@@ -174,6 +174,16 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertTrue(capability['behavioral'])
         self.assertEqual(('v1.10-long-oco-protection-recovery',), capability['bot_versions'])
         self.assertEqual('bcdd187aae4afd6146f2ab6c925aaa11d8dc8b24', capability['introduced_by_commit'])
+
+    def test_protective_order_idempotency_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'protective-order-idempotency-v1'
+        )
+        self.assertEqual('IMPLEMENTED', capability['status'])
+        self.assertTrue(capability['behavioral'])
+        self.assertEqual(('v1.11-protective-order-idempotency',), capability['bot_versions'])
+        self.assertEqual('74d85cfe9097f13c417baac37ce8770030040136', capability['introduced_by_commit'])
 
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'

@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.10-long-oco-protection-recovery'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.11-protective-order-idempotency'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -297,7 +297,6 @@ VERSION_HISTORY = [
         ],
         'limitations': [
             'Applies to future entries; historical trades are immutable and keep their opening version',
-            'OCO protection creation is not yet idempotent (audit F-23)',
             'Does not change strategy, scoring, sizing, TP/SL levels or exits',
         ],
         'fixes': [
@@ -312,19 +311,46 @@ VERSION_HISTORY = [
         'version': 'v1.10-long-oco-protection-recovery',
         'label': 'LONG OCO protection recovery',
         'started_at': '2026-12-03T10:22:21Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T15:51:04Z',
         'capabilities': [
             'A LONG whose OCO finished without any filled leg drops the dead id and re-places protection',
             'A failed trailing OCO replacement alerts CRITICAL and keeps the old id only while the exchange reports it EXECUTING',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'Protective OCO creation was not idempotent: a lost response could end in an emergency sell (audit F-23); also present in earlier versions',
+        ],
         'limitations': [
             'Applies to future cycles; historical trades are immutable and keep their opening version',
-            'OCO protection creation is not yet idempotent (audit F-23)',
             'Does not change strategy, scoring, sizing, TP/SL levels or trailing thresholds',
         ],
         'fixes': [
             'A LONG can no longer stay without exchange OCO and without Guardian software SL after a failed trailing replace (audit F-26)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.11-protective-order-idempotency',
+        'label': 'Protective order idempotency',
+        'started_at': '2026-12-03T15:51:04Z',
+        'ended_at': None,
+        'capabilities': [
+            'Every protective OCO carries its own listClientOrderId and is looked up by it after any create error',
+            'A LONG entry adopts an open OCO it created before any emergency exit',
+            'SHORT closes use the real position size when it is smaller than the local quantity',
+            'Close failure alerts are sent once per position episode',
+            'Guardian native-SL cleanup books the real fill price',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version',
+            'Does not change strategy, scoring, sizing, TP/SL levels or trailing thresholds',
+        ],
+        'fixes': [
+            'A lost OCO response no longer leads to an emergency sell or recovery of a protected LONG (audit F-23)',
+            'A retried SHORT close no longer resends the stale local quantity (audit F-22)',
+            'Failing closes no longer alert every Guardian run (audit F-21)',
+            'Guardian SHORT cleanup PnL uses the native stop fill (audit F-15)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',
