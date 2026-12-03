@@ -1,3 +1,12 @@
+# 2026-12-03 — Execution follow-ups v1.13
+
+- New runtime `v1.13-execution-follow-ups`; existing trades retain their opening version.
+- Behavioral capability `execution-follow-ups-v1` is anchored to commit `e194d7451b2f4692aa926020115650b12df96349`.
+- A SHORT closed in several attempts books what each earlier unconfirmed close executed (audit F-28).
+- Protective OCO creation falls back to `openOrderList` when the direct lookup fails; the Guardian keeps a LONG whose coins are locked (or whose locked balance cannot be read) instead of treating it as closed (F-29).
+- Repeated alerts of an active episode no longer go to openclaw (F-21 follow-up).
+- Deploys happen only with zero exposure, now the documented policy (F-12).
+
 # 2026-12-03 — Approved risk guards v1.12
 
 - New runtime `v1.12-approved-risk-guards`; existing trades retain their opening version. Operator-approved changes.
