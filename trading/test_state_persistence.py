@@ -100,6 +100,8 @@ class SaveAfterOpenTests(unittest.TestCase):
             stack.enter_context(patch.object(cycle_runner.market, 'check_btc_momentum_close',
                                              return_value=(False, False, None)))
             stack.enter_context(patch.object(cycle_runner.market, 'reset_decision_candidates'))
+            # Exercises the LONG open path, so it runs with the operator pause off (S-05).
+            stack.enter_context(patch.object(cycle_runner.config, 'LONG_ENTRIES_PAUSED', False))
             stack.enter_context(patch.object(cycle_runner.market, 'scan_longs', return_value=(candidate, {})))
             stack.enter_context(patch.object(cycle_runner.market, 'scan_shorts',
                                              return_value=(None, {'MERCADO': 'offline'})))

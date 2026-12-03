@@ -736,9 +736,11 @@ def _build_diagnostics(
     trend = btc_ctx.get('trend') if isinstance(btc_ctx, dict) else None
     change_4h = _float_or_none(btc_ctx.get('change_4h')) if isinstance(btc_ctx, dict) else None
     directional = False
+    long_paused = False
     try:
         import config
         directional = bool(getattr(config, 'DIRECTIONAL_MODE', False))
+        long_paused = bool(getattr(config, 'LONG_ENTRIES_PAUSED', False))
     except Exception:
         directional = False
 
@@ -797,6 +799,9 @@ def _build_diagnostics(
     ):
         long_status = 'WAITING'
         long_reason = f'Esperando capital en Spot: {spot_real or 0:.2f} / objetivo {spot_target:.2f} USDT'
+    if long_paused:
+        long_status = 'BLOCKED'
+        long_reason = 'LONG pausado por el operador'
 
     if status == 'paused':
         entries_allowed = False
@@ -859,7 +864,7 @@ def _build_diagnostics(
             next_expected_action = 'Esperando rebalance'
     elif force_mode == 'short_only' or (trend == 'bearish' and max_shorts and len(shorts) < max_shorts):
         next_expected_action = 'Esperando señal SHORT'
-    elif force_mode == 'long_only' or (trend == 'bullish' and max_longs and len(longs) < max_longs):
+    elif not long_paused and (force_mode == 'long_only' or (trend == 'bullish' and max_longs and len(longs) < max_longs)):
         next_expected_action = 'Esperando señal LONG'
     else:
         next_expected_action = 'Sin acciones pendientes'

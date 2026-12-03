@@ -38,8 +38,8 @@ def _state(**overrides):
     return state
 
 
-class CycleRiskPathTests(unittest.TestCase):
-    def _run(self, state, btc=BTC_OK):
+class _CycleHarness(unittest.TestCase):
+    def _run(self, state, btc=BTC_OK, long_candidate=None, long_paused=False):
         binance = Mock()
         binance.get_usdt_spot.return_value = 100.0
         binance.get_usdt_futures.return_value = 100.0
@@ -61,14 +61,23 @@ class CycleRiskPathTests(unittest.TestCase):
             stack.enter_context(patch('utils.save_state'))
             mocks['alert'] = stack.enter_context(patch('utils.send_alert'))
             stack.enter_context(patch('utils.log_analysis'))
-            for name in ('record_cycle_start', 'record_cycle_end', 'record_event', 'record_signal_rejected'):
-                stack.enter_context(patch(f'decision_timeline.{name}'))
+            for name in ('record_cycle_start', 'record_cycle_end', 'record_event', 'record_signal_rejected',
+                         'record_signal_evaluated'):
+                mocks[name] = stack.enter_context(patch(f'decision_timeline.{name}'))
+            stack.enter_context(patch.object(cycle_runner.config, 'LONG_ENTRIES_PAUSED', long_paused))
+            mocks['open_long'] = stack.enter_context(patch.object(
+                cycle_runner.longs, 'open_long', return_value=(None, 'test: not opened')))
+            stack.enter_context(patch.object(cycle_runner.feature_registry, 'enrich_bot_context'))
+            stack.enter_context(patch.object(cycle_runner.pre_entry_gate_observability, 'evaluate_and_record',
+                                             return_value={}))
+            stack.enter_context(patch.object(cycle_runner.pre_entry_gate_observability, 'record_entry_outcome'))
             stack.enter_context(patch.object(cycle_runner.market, 'get_btc_context', return_value=dict(btc)))
             stack.enter_context(patch.object(cycle_runner.market, 'check_btc_momentum_close',
                                              return_value=(False, False, None)))
             stack.enter_context(patch.object(cycle_runner.market, 'reset_decision_candidates'))
             mocks['scan_longs'] = stack.enter_context(patch.object(
-                cycle_runner.market, 'scan_longs', return_value=(None, {'MERCADO': 'offline'})))
+                cycle_runner.market, 'scan_longs',
+                return_value=(long_candidate, {} if long_candidate else {'MERCADO': 'offline'})))
             mocks['scan_shorts'] = stack.enter_context(patch.object(
                 cycle_runner.market, 'scan_shorts', return_value=(None, {'MERCADO': 'offline'})))
             mocks['manage_long'] = stack.enter_context(patch.object(
@@ -87,6 +96,8 @@ class CycleRiskPathTests(unittest.TestCase):
             runner.run()
         return mocks
 
+
+class CycleRiskPathTests(_CycleHarness):
     def test_daily_pause_still_manages_open_positions(self):
         state = _state(status='paused', positions=[_long()])
         mocks = self._run(state)
@@ -140,6 +151,60 @@ class CycleRiskPathTests(unittest.TestCase):
         mocks = self._run(_state(positions=[_long()]))
         mocks['scan_longs'].assert_called_once()
         mocks['rebalance'].assert_called_once()
+
+
+class LongEntryPauseTests(_CycleHarness):
+    """Operator-approved LONG pause (audit S-05)."""
+
+    CANDIDATE = {'symbol': 'SOLUSDT', 'score': 7, 'rsi': 45.0, 'reasons': ['test'], 'price': 100.0}
+
+    def test_paused_long_signal_is_recorded_and_not_opened(self):
+        mocks = self._run(_state(), long_candidate=dict(self.CANDIDATE), long_paused=True)
+        mocks['scan_longs'].assert_called_once()
+        mocks['open_long'].assert_not_called()
+        rejected = [c for c in mocks['record_signal_rejected'].call_args_list
+                    if c.args[:3] == ('SOLUSDT', 'LONG', cycle_runner.LONG_PAUSED_REASON)]
+        self.assertEqual(1, len(rejected))
+        self.assertEqual(7, rejected[0].kwargs['details']['score'])
+        mocks['record_signal_evaluated'].assert_not_called()
+
+    def test_pause_keeps_managing_open_longs_and_rebalancing(self):
+        mocks = self._run(_state(positions=[_long()]), long_candidate=dict(self.CANDIDATE), long_paused=True)
+        mocks['manage_long'].assert_called_once()
+        mocks['rebalance'].assert_called_once()
+        mocks['open_long'].assert_not_called()
+
+    def test_pause_does_not_touch_shorts(self):
+        mocks = self._run(_state(), long_candidate=dict(self.CANDIDATE), long_paused=True)
+        mocks['scan_shorts'].assert_called_once()
+
+    def test_without_pause_the_long_candidate_is_attempted(self):
+        mocks = self._run(_state(), long_candidate=dict(self.CANDIDATE), long_paused=False)
+        mocks['open_long'].assert_called_once()
+
+    def test_runtime_config_pauses_longs(self):
+        import config
+        self.assertTrue(config.LONG_ENTRIES_PAUSED)
+
+    def _diagnostics(self, paused, trend='bullish'):
+        import bot_state
+        with patch.object(cycle_runner.config, 'LONG_ENTRIES_PAUSED', paused), \
+             patch.object(cycle_runner.config, 'DIRECTIONAL_MODE', True):
+            return bot_state._build_diagnostics(
+                state={}, btc_ctx={'trend': trend}, spot_real=50.0, futures_real=50.0,
+                spot_target=50.0, futures_target=50.0, total_authorized=100.0, capital_note=None,
+                rebalance_info={}, longs=[], shorts=[], max_longs=1, max_shorts=1, system_health='OK')
+
+    def test_bot_state_reports_the_operator_pause(self):
+        diag = self._diagnostics(True)
+        self.assertEqual('BLOCKED', diag['long_entries_status'])
+        self.assertEqual('LONG pausado por el operador', diag['long_entries_reason'])
+        self.assertNotEqual('Esperando señal LONG', diag['next_expected_action'])
+
+    def test_bot_state_without_pause_is_unchanged(self):
+        diag = self._diagnostics(False)
+        self.assertEqual('ENABLED', diag['long_entries_status'])
+        self.assertEqual('Esperando señal LONG', diag['next_expected_action'])
 
 
 class PostCloseRebalanceTests(unittest.TestCase):
