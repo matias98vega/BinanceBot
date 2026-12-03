@@ -59,6 +59,8 @@ Severidad:
 | F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | F-26 | Alta | RESUELTO (desplegado en `61a9880`) | Trailing LONG: si falla la nueva OCO, la posición queda sin SL de exchange ni de software |
 | F-27 | Baja | ABIERTO | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
+| F-28 | Baja | ABIERTO | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
+| F-29 | Media | ABIERTO | OCO de protección con resultado desconocido fuera de la entrada LONG |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -558,7 +560,11 @@ exacto del mensaje, y este incluye el precio, así que no deduplica.
 **Resolución.** Las alertas de cierre del Guardian (LONG y SHORT) usan
 `guardian_sl:<id>` y `guardian_sl:<id>:failed`; las del ciclo SHORT,
 `short_close:<id>`. El episodio se rearma cuando el cierre se confirma o el
-precio vuelve del lado sano del SL. Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`).
+precio vuelve del lado sano del SL. Un cierre aceptado pero sin confirmar
+(posible ejecución parcial) usa su propio episodio (`:unconfirmed`), así no lo
+oculta un "no enviado" anterior. La deduplicación cubre Telegram: el canal
+openclaw y `critical_alerts` del Guardian siguen recibiendo cada corrida.
+Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`).
 
 ## F-22 — Reintento de cierre SHORT no confirmado sin releer el tamaño real
 
@@ -580,7 +586,9 @@ la cantidad; usar `event_key` estable en la alerta; agregar el test de
 **Resolución.** `futures_close.close_quantity` relee `positionRisk` antes de
 cada cierre MARKET (ciclo y Guardian) y usa el tamaño real solo cuando es menor
 que el local; registra `short_quantity_resynced`. Si no se puede leer, mantiene
-la cantidad local (`reduceOnly` acota el riesgo). Alertas con `event_key`
+la cantidad local (`reduceOnly` acota el riesgo). En el Guardian, si el tamaño
+no se puede leer pero el SL nativo figura `FILLED`, se limpia el estado sin
+reenviar el cierre. El PnL de una parte cerrada antes queda en F-28. Alertas con `event_key`
 estable (ver F-21). El test a nivel `CycleRunner` queda pendiente. Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`).
 
 ## F-23 — Creación de OCO de protección sin id idempotente
@@ -605,7 +613,10 @@ del POST, busca la lista por ese id (con sondeo si el error es ambiguo) y la
 devuelve si existe. Lo usan la entrada LONG, el trailing, la recolocación, el
 parcial, el cierre preventivo y los pipelines de auditoría y ciclo de vida.
 Antes de una venta de emergencia, la entrada adopta una OCO `EXECUTING` propia
-del símbolo. Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`); la v1.10 la registra como `known_bug`.
+del símbolo, solo si su `listClientOrderId` es uno que esa misma entrada
+envió (nunca la OCO de otra posición). Un rechazo por id duplicado (reenvío
+HTTP de un POST que sí entró) se trata como ambiguo y se sondea. El caso de
+resultado desconocido fuera de la entrada queda en F-29. Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`); la v1.10 la registra como `known_bug`.
 
 ## F-24 — Parcial LONG con comisión en el activo base queda trabado y sin protección
 
@@ -730,6 +741,41 @@ datos reales. El guard de escrituras para tests (analytics y estado
 operativo) no cubre este archivo. Detectado porque un test nuevo lo creó en
 el contenedor de desarrollo (se borró y el test ahora lo mockea).
 
+## F-28 — Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Archivo:** `trading/shorts.py` (`_close_short_market`), `trading/sl_guardian.py`.
+- **Origen:** revisión independiente del PR #14 (F-22).
+
+**Problema.** Si un cierre anterior ejecutó parte del SHORT sin confirmarse,
+el reintento cierra solo el tamaño real y el trade se registra con el PnL de
+ese resto. El PnL de la parte cerrada antes falta en `total_pnl_usdt`,
+`daily_pnl_usdt` y analytics. El evento `short_quantity_resynced` deja la
+diferencia en el timeline. Antes de F-22 el reintento reenviaba la cantidad
+local y el PnL se calculaba igual sobre el ejecutado, así que no empeora.
+
+**Corrección propuesta.** Guardar el `orderId` del cierre no confirmado y, al
+reintentar, sumar su fill real al PnL del trade.
+
+## F-29 — OCO de protección con resultado desconocido fuera de la entrada LONG
+
+- **Severidad:** Media · **Estado:** ABIERTO
+- **Archivo:** `trading/order_idempotency.py` (`place_protective_oco`) y sus
+  llamadores (trailing, `_recolocar_oco`, parcial, cierre preventivo,
+  auditoría de huérfanos).
+- **Origen:** revisión independiente del PR #14 (F-23).
+
+**Problema.** Si el POST de la OCO y todas las consultas por
+`listClientOrderId` fallan, la OCO puede existir pero el error no lo
+distingue de un rechazo. Solo la entrada LONG adopta la lista enviada desde
+`openOrderList`. En el trailing el id se borra y el Guardian cubre con SL de
+software. Si luego vende, la venta falla por saldo bloqueado y la posición
+puede limpiarse como `already_closed` con la OCO viva.
+
+**Corrección propuesta.** Lanzar un error de resultado desconocido y que los
+llamadores adopten la lista enviada (`protective_list_client_id` ya viaja en
+la excepción) antes de borrar ids o marcar la posición sin protección.
+
 ---
 
 ## Observaciones de estrategia
@@ -765,4 +811,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-26, F-11 (proxy) | [PR #11](https://github.com/matias98vega/BinanceBot/pull/11) | LONG re-protegido si su OCO termina sin ejecutarse, y guard offline sin túnel por proxy local |
 | 2026-12-03 | F-12 (mitigación) | [PR #12](https://github.com/matias98vega/BinanceBot/pull/12) | El auto-deploy limpia compilaciones interrumpidas (OOM) y reintenta en vez de fallar para siempre |
 | 2026-12-03 | F-12 (mitigación) | [PR #13](https://github.com/matias98vega/BinanceBot/pull/13) | La auditoría de datos del deploy deja de cargar el histórico en memoria (OOM en el VPS) |
-| 2026-12-03 | F-23, F-22, F-21, F-15 | PR A (v1.11) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |
+| 2026-12-03 | F-23, F-22, F-21, F-15 | [PR #14](https://github.com/matias98vega/BinanceBot/pull/14) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |

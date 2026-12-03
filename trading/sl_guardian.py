@@ -133,6 +133,10 @@ def _run():
                     real_amount = futures_close.short_amount(BINANCE, sym)
                     if sl_order_id and real_amount is not None:
                         pos_still_open = real_amount > 0
+                    elif sl_order_id and futures_close.stop_order_fill(BINANCE, sym, sl_order_id):
+                        # Size unreadable (for example an empty positionRisk) but the
+                        # native stop is FILLED: clean up instead of resending a close.
+                        pos_still_open = False
 
                     if pos_still_open:
                         partial_info = ''
@@ -163,7 +167,8 @@ def _run():
                                 'SHORT',
                                 f'Guardian SHORT close failed for {sym}: {close_status}',
                                 level='CRITICAL',
-                                details={'price': price, 'sl': sl, 'quantity': qty, 'status': close_status},
+                                details={'price': price, 'sl': sl, 'quantity': close_qty,
+                                         'local_quantity': qty, 'status': close_status},
                                 related_trade_id=pos.get('id'),
                             )
                             continue
@@ -292,7 +297,7 @@ def _alert_key(kind, pos):
 
 
 def _rearm(alert_key):
-    for key in (alert_key, alert_key + ':failed'):
+    for key in (alert_key, alert_key + ':failed', alert_key + ':failed:unconfirmed'):
         utils.rearm_telegram_alert_event(key)
 
 
@@ -411,7 +416,8 @@ def _close_fut_market(symbol, qty, entry, price_now, event_key=None):
     """
     status, pnl = futures_close.close_short_market(
         BINANCE, symbol, qty, entry, price_now,
-        alert=lambda message: utils.send_alert(message, event_key=event_key),
+        alert=lambda message, kind='': utils.send_alert(
+            message, event_key=f'{event_key}:unconfirmed' if event_key and kind == 'unconfirmed' else event_key),
         sleep=time.sleep, label='Guardian: cierre CORTO',
     )
     if status == futures_close.FAILED:

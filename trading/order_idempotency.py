@@ -188,6 +188,15 @@ def find_order_list(client, list_client_id, *, ambiguous=True, sleep=None, delay
     return None
 
 
+def _duplicate_rejection(error):
+    """A 4xx saying the client id was already used: an HTTP-level resend of a
+    POST that succeeded, so the list exists even if not yet visible."""
+    text = ' '.join(str(part) for part in (
+        getattr(error, 'msg', ''), getattr(error, 'binance_body', ''), error,
+    )).lower()
+    return 'duplicate' in text or 'already used' in text
+
+
 def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_oco=False):
     """POST a SELL OCO idempotently; returns the created (or found) order list.
 
@@ -206,12 +215,20 @@ def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_o
         if not hasattr(client, 'spot_signed'):
             raise
         try:
-            found = find_order_list(client, payload['listClientOrderId'],
-                                    ambiguous=is_ambiguous_post_error(error), sleep=sleep)
+            found = find_order_list(
+                client, payload['listClientOrderId'],
+                ambiguous=is_ambiguous_post_error(error) or _duplicate_rejection(error),
+                sleep=sleep,
+            )
         except Exception:
             found = None
         if found:
             found.setdefault('listClientOrderId', payload['listClientOrderId'])
             found['recovered_after_error'] = str(error)[:200]
             return found
+        try:
+            # Lets callers recognise a list they sent if it shows up later.
+            error.protective_list_client_id = payload['listClientOrderId']
+        except Exception:
+            pass
         raise

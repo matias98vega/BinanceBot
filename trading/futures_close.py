@@ -91,11 +91,16 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
     """
     sleep = sleep or time.sleep
 
-    def _alert(message):
+    def _alert(message, kind):
+        # ``kind`` (not_sent, not_filled, unconfirmed) lets callers key alerts
+        # per failure kind, so a worse state is not hidden (audit F-21).
         if alert is None:
             return
         try:
-            alert(message)
+            try:
+                alert(message, kind)
+            except TypeError:
+                alert(message)
         except Exception:
             pass
 
@@ -105,7 +110,7 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
             'quantity': str(qty), 'reduceOnly': 'true',
         })
     except Exception as exc:
-        _alert(f'🚨 {label} {symbol} no enviado: {exc}')
+        _alert(f'🚨 {label} {symbol} no enviado: {exc}', 'not_sent')
         return FAILED, None
     order_id = order.get('orderId') if isinstance(order, dict) else None
 
@@ -132,11 +137,12 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
                 fill = price_now
             return CLOSED, short_pnl(entry, fill, executed)
         if last_status in TERMINAL_UNFILLED and executed <= 0:
-            _alert(f'🚨 {label} {symbol} no ejecutado (status {last_status})')
+            _alert(f'🚨 {label} {symbol} no ejecutado (status {last_status})', 'not_filled')
             return FAILED, None
     _alert(
         f'🚨 {label} {symbol} sin confirmar (status {last_status or "desconocido"}); '
-        'posición conservada hasta reconciliar'
+        'posición conservada hasta reconciliar',
+        'unconfirmed',
     )
     return UNCONFIRMED, None
 

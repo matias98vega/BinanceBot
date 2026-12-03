@@ -98,6 +98,18 @@ class ProtectiveOcoTests(unittest.TestCase):
         self.assertEqual(len(lookups), 3)
         self.assertEqual(_lists(client), [])
 
+    def test_duplicate_id_rejection_keeps_polling(self):
+        # An HTTP resend of a POST that succeeded is rejected as a duplicate:
+        # the list exists even if not visible yet, so poll like a timeout.
+        client = _client()
+        client.state.queue_error('spot_signed:POST:/api/v3/order/oco',
+                                 FakeBinanceError('Order list client order ID already used.', code=-2010, status=400))
+        with self.assertRaises(FakeBinanceError) as caught:
+            self.place(client)
+        lookups = [c for c in client.calls if c['operation'] == 'spot_signed:GET:/api/v3/orderList']
+        self.assertEqual(len(lookups), 3)
+        self.assertTrue(caught.exception.protective_list_client_id.startswith('pol_'))
+
     def test_failed_lookup_keeps_the_original_error(self):
         client = _client()
         error = FakeBinanceError('Service unavailable', code=-1001, status=503)
@@ -153,6 +165,26 @@ class OpenLongProtectiveOcoTests(unittest.TestCase):
         self.assertIsNotNone(position, message)
         self.emergency.assert_not_called()
         self.assertEqual(position['oco_order_list_id'], str(_lists(client)[0]['orderListId']))
+
+    def test_entry_never_adopts_another_positions_oco(self):
+        client = self._client()
+        # Another position's live OCO on the same symbol (a bot-created pol_ list).
+        client.state.set_balance(client_symbol().replace('USDT', ''), '1')
+        foreign = dict(PARAMS, symbol=client_symbol(), quantity='1', price='12',
+                       stopPrice='9', stopLimitPrice='8.99', listClientOrderId='pol_foreign_0')
+        client.spot_signed('POST', '/api/v3/order/oco', foreign)
+        before = len(_lists(client))
+        with patch.object(order_idempotency, 'place_protective_oco',
+                          side_effect=FakeBinanceError('rejected', code=-2010, status=400)):
+            position, _ = self.run_long(client)
+        self.assertNotEqual((position or {}).get('oco_order_list_id'),
+                            str(_lists(client)[0]['orderListId']))
+        self.assertEqual(len(_lists(client)), before)
+
+
+def client_symbol():
+    import test_order_idempotency as harness
+    return harness.CANDIDATE['symbol']
 
 
 if __name__ == '__main__':

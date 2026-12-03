@@ -488,6 +488,10 @@ def manage_short(pos, state):
             # activo. El Guardian verifica la posición real vía positionRisk igualmente.
             pass
 
+    if not sl_order_id and price_now < sl:
+        # Price is back on the safe side of the SL: the next failure alerts again (F-21).
+        utils.rearm_telegram_alert_event(_close_alert_key(pos))
+
     if not sl_order_id and price_now >= sl:
         # Guardian software: SL nativo no existe o fue cancelado
         if pos.get('dry_run'):
@@ -620,6 +624,13 @@ def _close_alert_key(pos):
     return f'short_close:{pos.get("id") or pos.get("symbol")}'
 
 
+def _kind_key(event_key, kind):
+    """An unconfirmed (maybe partially filled) close gets its own episode."""
+    if event_key and kind == 'unconfirmed':
+        return f'{event_key}:unconfirmed'
+    return event_key
+
+
 def _close_short_market(symbol, qty, entry, price_now, pos=None):
     """Close a SHORT with a confirmed reduceOnly MARKET order.
 
@@ -643,11 +654,12 @@ def _close_short_market(symbol, qty, entry, price_now, pos=None):
         event_key = _close_alert_key(pos)
     status, pnl = futures_close.close_short_market(
         BINANCE, symbol, qty, entry, price_now,
-        alert=lambda message: utils.send_alert(message, event_key=event_key),
+        alert=lambda message, kind='': utils.send_alert(message, event_key=_kind_key(event_key, kind)),
         sleep=time.sleep, label='Cierre CORTO',
     )
     if status == futures_close.CLOSED and event_key:
-        utils.rearm_telegram_alert_event(event_key)
+        for key in (event_key, _kind_key(event_key, 'unconfirmed')):
+            utils.rearm_telegram_alert_event(key)
     return status, pnl
 
 

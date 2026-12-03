@@ -284,6 +284,7 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
     oco_id   = ''
     oco_oids = []
     oco_err  = None
+    sent_list_ids = set()  # F-23: lists this entry sent, adoptable after errors
     for attempt in range(config.OCO_MAX_RETRIES):
         try:
             # SL debe estar bajo el precio, TP sobre el precio
@@ -295,6 +296,7 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
             break
         except Exception as e:
             oco_err = e
+            sent_list_ids.add(getattr(e, 'protective_list_client_id', None))
             if hasattr(e, 'code'):
                 details = utils.log_binance_http_error('spot OCO create', sym, 'SELL', 'OCO', oco_params, e)
                 oco_err = (
@@ -314,6 +316,7 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
                             break
                         except Exception as retry_error:
                             oco_err = retry_error
+                            sent_list_ids.add(getattr(retry_error, 'protective_list_client_id', None))
                             if hasattr(retry_error, 'code'):
                                 retry_details = utils.log_binance_http_error(
                                     'spot OCO create retry real balance', sym, 'SELL', 'OCO', oco_params, retry_error
@@ -325,13 +328,14 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
             time.sleep(2 ** attempt)
 
     # F-23: a create whose response and lookup both failed may still exist;
-    # adopt an open OCO this bot created for the symbol before any emergency.
-    if not oco_id:
+    # adopt an open OCO this entry sent (never another position's) before any emergency.
+    sent_list_ids.discard(None)
+    if not oco_id and sent_list_ids:
         try:
             for group in BINANCE.spot_signed('GET', '/api/v3/openOrderList', {}) or []:
                 if (str(group.get('symbol') or '').upper() == sym.upper()
                         and group.get('listOrderStatus') == 'EXECUTING'
-                        and str(group.get('listClientOrderId') or '').startswith('pol_')):
+                        and str(group.get('listClientOrderId') or '') in sent_list_ids):
                     oco_id = str(group.get('orderListId', ''))
                     oco_oids = [str(o['orderId']) for o in group.get('orders', [])]
                     decision_timeline.record_protection_event(

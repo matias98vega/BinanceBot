@@ -72,7 +72,23 @@ class ShortCloseResyncTests(unittest.TestCase):
         client = OfflineShortClient()
         pos = _short(entry_time=time.time() - 13 * 3600)
         _, _, rearm, _ = self._manage(client, pos)
-        rearm.assert_called_with('short_close:short_ETHUSDT_1')
+        rearm.assert_any_call('short_close:short_ETHUSDT_1')
+        rearm.assert_any_call('short_close:short_ETHUSDT_1:unconfirmed')
+
+    def test_unconfirmed_close_has_its_own_episode(self):
+        # A partially filled close must not hide behind an earlier 'no enviado'.
+        client = OfflineShortClient(order_status='NEW', executed_qty='0.3')
+        pos = _short(entry_time=time.time() - 13 * 3600)
+        (action, _, _), alert, _, _ = self._manage(client, pos)
+        self.assertEqual(action, 'close_failed')
+        keys = {c.kwargs.get('event_key') for c in alert.call_args_list}
+        self.assertEqual(keys, {'short_close:short_ETHUSDT_1:unconfirmed'})
+
+    def test_price_back_under_sl_rearms_the_episode(self):
+        client = OfflineShortClient(price=100.0)
+        pos = _short(sl_order_id='')
+        _, _, rearm, _ = self._manage(client, pos)
+        rearm.assert_any_call('short_close:short_ETHUSDT_1')
 
     def test_close_quantity_helper(self):
         client = OfflineShortClient(position_amt='-0.25')
@@ -86,6 +102,7 @@ class GuardianEpisodeTests(unittest.TestCase):
         import contextlib, io, json
         from unittest.mock import Mock
         saved, events = [], []
+        self.details = []
         with patch.object(sl_guardian, 'BINANCE', client), \
              patch.object(sl_guardian, 'ANALYTICS', Mock()), \
              patch.object(sl_guardian.time, 'sleep'), \
@@ -94,7 +111,8 @@ class GuardianEpisodeTests(unittest.TestCase):
              patch('utils.send_alert') as alert, \
              patch('utils.rearm_telegram_alert_event') as rearm, \
              patch('decision_timeline.record_guardian_event',
-                   side_effect=lambda event, *a, **k: events.append(event)), \
+                   side_effect=lambda event, *a, **k: (events.append(event),
+                                                       self.details.append((event, k.get('details'))))), \
              contextlib.redirect_stdout(io.StringIO()):
             sl_guardian._run()
         return alert, rearm, saved, events
@@ -120,6 +138,21 @@ class GuardianEpisodeTests(unittest.TestCase):
         self.assertIn('guardian_state_cleanup', events)
         expected = round(futures_close.short_pnl(100.0, 110.0, 1.0), 4)
         self.assertEqual(saved[-1]['total_pnl_usdt'], expected)
+
+    def test_unreadable_size_with_filled_native_stop_cleans_up(self):
+        # positionRisk unusable but the native stop is FILLED: no resend (review of F-15).
+        client = OfflineFuturesClient(price=112.0, position_amt=None)
+        _, _, saved, events = self._alerts(client, _short_state())
+        self.assertIn('guardian_state_cleanup', events)
+        self.assertEqual([c for c in client.calls if c[0] == 'POST'], [])
+        self.assertEqual(saved[-1]['positions'], [])
+
+    def test_failed_close_event_records_the_quantity_sent(self):
+        client = OfflineFuturesClient(position_amt='-0.4', close_error=TimeoutError('simulated'))
+        self._alerts(client, _short_state())
+        failed = [d for e, d in self.details if e == 'guardian_close_failed']
+        self.assertEqual(failed[0]['quantity'], 0.4)
+        self.assertEqual(failed[0]['local_quantity'], 1.0)
 
     def test_recovered_price_rearms_the_episode(self):
         client = OfflineFuturesClient(price=101.0)
