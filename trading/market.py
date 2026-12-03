@@ -2,7 +2,7 @@
 """
 Análisis de mercado: contexto macro BTC, scoring de candidatos long y short.
 """
-import sys, os
+import sys, os, time
 sys.path.insert(0, os.path.dirname(__file__))
 import utils, config, binance_client, feature_registry
 
@@ -182,6 +182,33 @@ def _check_recovery_from_low(closes, highs, lows):
             return 2  # Solo rebote de precio → penalizar moderado
     except Exception:
         return 0
+
+
+def _closed_volumes(klines, now_ms=None):
+    """Volumes of the closed 1h candles only (audit S-01).
+
+    Binance returns the candle still in progress last; its partial volume is
+    low early in every hour and must not drive the volume filter.
+    """
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    vols = []
+    for k in klines:
+        try:
+            if len(k) > 6 and float(k[6]) >= now_ms:
+                continue  # candle still open
+        except (TypeError, ValueError):
+            pass
+        vols.append(float(k[5]))
+    return vols
+
+
+def _volume_ratio(klines, now_ms=None):
+    """(24h average, last closed candle / average) using closed candles (S-01)."""
+    vols = _closed_volumes(klines, now_ms) or [float(k[5]) for k in klines]
+    window = vols[-24:]
+    avg = sum(window) / len(window) if window else 0.0
+    ratio = vols[-1] / avg if avg > 0 else 1.0
+    return avg, ratio
 
 
 def _check_overbought_for_long(closes):
@@ -514,8 +541,7 @@ def score_long(symbol, btc_ctx):
 
         # Filtro volumen relativo: no entrar si volumen actual < 50% del promedio 24h
         # Evita entrar en horas muertas o monedas sin liquidez (slippage, manipulación)
-        vol_24h_avg = sum(vols[-24:]) / 24 if len(vols) >= 24 else sum(vols) / len(vols)
-        vol_ratio = vols[-1] / vol_24h_avg if vol_24h_avg > 0 else 1.0
+        vol_24h_avg, vol_ratio = _volume_ratio(k1h)
         if vol_ratio < 0.5:
             return None  # Volumen demasiado bajo — descartar candidato
 
@@ -727,8 +753,7 @@ def score_short(symbol, btc_ctx):
             min_score = max(min_score, config.SCORE_MIN + 2)
 
         # Filtro volumen relativo: no entrar si volumen actual < 50% del promedio 24h
-        vol_24h_avg = sum(vols[-24:]) / 24 if len(vols) >= 24 else sum(vols) / len(vols)
-        vol_ratio = vols[-1] / vol_24h_avg if vol_24h_avg > 0 else 1.0
+        vol_24h_avg, vol_ratio = _volume_ratio(k1h)
         if vol_ratio < 0.5:
             return None  # Volumen demasiado bajo — descartar candidato
 

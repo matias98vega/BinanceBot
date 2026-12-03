@@ -261,6 +261,41 @@ class ExitRecoveryProtectionTests(unittest.TestCase):
         save_state.assert_called_once_with(state)
         self.assertGreaterEqual(send_alert.call_count, 2)
 
+    def test_orphan_with_unknown_oco_outcome_is_tracked_without_oco(self):
+        # F-30: a lost OCO response may have locked the coins; track them so
+        # the next cycle adopts the live OCO (or re-places one).
+        def signed(method, path, params=None):
+            if path == '/api/v3/myTrades':
+                return [{'isBuyer': True, 'price': '10.5'}]
+            raise TimeoutError('exchange unreachable')
+
+        client = Mock()
+        client.spot_ticker_prices.return_value = [{'symbol': 'ETHUSDT', 'price': '10'}]
+        client.get_spot_account.return_value = {
+            'balances': [{'asset': 'ETH', 'free': '1.0', 'locked': '0'}]
+        }
+        client.spot_signed.side_effect = signed
+        client.get_klines.side_effect = RuntimeError('klines unavailable')
+        client.get_spot_filters.return_value = {'tick_size': 0.01, 'step_size': 0.1}
+        state = {'positions': []}
+
+        with patch.object(bot, 'BINANCE', client), \
+             patch('order_idempotency._sleep'), \
+             patch('utils.get_active_cooldowns', return_value=set()), \
+             patch('utils.send_alert') as send_alert, \
+             patch('utils.save_state') as save_state, \
+             patch.object(bot, '_safe_log_open'), \
+             patch.object(bot, 'out'):
+            bot._audit_orphans(state)
+
+        self.assertEqual(len(state['positions']), 1)
+        tracked = state['positions'][0]
+        self.assertEqual(tracked['oco_order_list_id'], '')
+        self.assertEqual(tracked['protection_warning'], 'oco_outcome_unknown')
+        save_state.assert_called_once_with(state)
+        messages = [call.args[0] for call in send_alert.call_args_list]
+        self.assertFalse(any('Requiere intervención manual' in msg for msg in messages))
+
     def test_orphan_position_is_reported_when_reconciliation_fails(self):
         client = Mock()
         client.spot_ticker_prices.return_value = [{'symbol': 'ETHUSDT', 'price': '10'}]

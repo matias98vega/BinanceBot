@@ -148,6 +148,17 @@ class ProtectiveOcoTests(unittest.TestCase):
                 self.place(client)
         self.assertFalse(caught.exception.protective_outcome_unknown)
 
+    def test_explicit_rejection_is_not_unknown_even_if_lookups_fail(self):
+        # A 4xx rejection did not create the list (audit F-30).
+        client = _client()
+        error = FakeBinanceError('Filter failure: PRICE_FILTER', code=-1013, status=400)
+        with _lose_response(client, error), \
+             patch.object(order_idempotency, 'find_order_list', side_effect=RuntimeError('lookup down')), \
+             patch.object(order_idempotency, '_find_open_list', return_value=(None, False)):
+            with self.assertRaises(FakeBinanceError) as caught:
+                self.place(client)
+        self.assertFalse(caught.exception.protective_outcome_unknown)
+
     def test_confirmed_absence_is_not_flagged_unknown(self):
         client = _client()
         client.state.set_balance('ETH', '0')
