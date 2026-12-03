@@ -1107,7 +1107,8 @@ def _audit_operational_state(path, report):
     if not os.path.exists(path):
         report.informational_warning(path, "operational evidence file not created yet; pre-deployment history remains legacy")
         return
-    rows = []
+    # Streamed: only the latest heartbeat and the latest row are needed.
+    latest = heartbeat = None
     try:
         with open(path, encoding="utf-8") as handle:
             for line_no, line in enumerate(handle, 1):
@@ -1116,19 +1117,20 @@ def _audit_operational_state(path, report):
                 except Exception as exc:
                     report.warning(path, f"operational evidence corrupt line={line_no} error={exc}")
                     continue
-                if isinstance(row, dict): rows.append(row)
+                if isinstance(row, dict):
+                    latest = row
+                    if row.get("event_type") == "operational_heartbeat":
+                        heartbeat = row
     except Exception as exc:
         report.warning(path, f"operational evidence unreadable error={exc}")
         return
-    if not rows:
+    if latest is None:
         report.informational_warning(path, "operational evidence file empty")
         return
-    heartbeat = next((row for row in reversed(rows) if row.get("event_type") == "operational_heartbeat"), None)
     if heartbeat and report.reference_time:
         stamp, _ = _parse_ts(heartbeat.get("observed_at"))
         if stamp and (report.reference_time - stamp).total_seconds() > 1800:
             report.warning(path, f"operational heartbeat stale observed_at={heartbeat.get('observed_at')}")
-    latest = rows[-1]
     if latest.get("state") in {"ERROR", "BLOCKED_EXCHANGE_UNKNOWN", "BLOCKED_RECONCILIATION"}:
         report.warning(path, f"material operational state={latest.get('state')} reason={latest.get('reason_code')}")
 
@@ -1173,49 +1175,58 @@ def _audit_pre_entry_evidence(path, report):
     if not os.path.exists(path):
         report.info(path, 'pre-entry durable evidence not created yet')
         return
-    evaluations, outcomes, duplicate_ids = {}, [], set()
+    # Streamed line by line; per evaluation only the counters below are kept
+    # (the last record for an id wins, as before).
+    evaluations, outcome_ids, duplicate_ids = {}, [], set()
     try:
-        with open(path, 'rb') as handle:
-            raw = handle.read()
+        handle = open(path, 'rb')
     except Exception as exc:
         report.error(path, f'cannot read pre-entry evidence: {exc}')
         return
-    lines = raw.splitlines(keepends=True)
-    if not raw:
-        report.info(path, 'pre-entry durable evidence is empty')
-        return
-    for number, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except Exception as exc:
-            if number == len(lines) and not line.endswith(b'\n') and time.time() - os.path.getmtime(path) < 300:
-                report.informational_warning(path, f'active final partial line #{number}: {exc}')
+    with handle:
+        current = handle.readline()
+        if not current:
+            report.info(path, 'pre-entry durable evidence is empty')
+            return
+        number = 0
+        while current:
+            following = handle.readline()
+            number += 1
+            line, current = current, following
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except Exception as exc:
+                if not following and not line.endswith(b'\n') and time.time() - os.path.getmtime(path) < 300:
+                    report.informational_warning(path, f'active final partial line #{number}: {exc}')
+                else:
+                    report.error(path, f'invalid pre-entry evidence line #{number}: {exc}')
+                continue
+            report.records_checked += 1
+            if record.get('evidence_schema_version') != 1:
+                report.error(path, f'line #{number}: unsupported evidence_schema_version')
+            evaluation_id = record.get('evaluation_id')
+            if record.get('event_type') == 'GATE_EVALUATION':
+                if evaluation_id in evaluations:
+                    duplicate_ids.add(evaluation_id)
+                evaluations[evaluation_id] = (
+                    sum(not mismatch.get('filters_available') for mismatch in record.get('mismatches') or []),
+                    str(record.get('freshness_status')) == 'STALE',
+                )
+            elif record.get('event_type') == 'GATE_ENTRY_OUTCOME':
+                outcome_ids.append(evaluation_id)
             else:
-                report.error(path, f'invalid pre-entry evidence line #{number}: {exc}')
-            continue
-        report.records_checked += 1
-        if record.get('evidence_schema_version') != 1:
-            report.error(path, f'line #{number}: unsupported evidence_schema_version')
-        evaluation_id = record.get('evaluation_id')
-        if record.get('event_type') == 'GATE_EVALUATION':
-            if evaluation_id in evaluations:
-                duplicate_ids.add(evaluation_id)
-            evaluations[evaluation_id] = record
-        elif record.get('event_type') == 'GATE_ENTRY_OUTCOME':
-            outcomes.append(record)
-        else:
-            report.error(path, f'line #{number}: invalid gate evidence event_type')
+                report.error(path, f'line #{number}: invalid gate evidence event_type')
     if duplicate_ids:
         report.warning(path, f'duplicate evaluation_id count={len(duplicate_ids)}')
-    orphan = [row for row in outcomes if row.get('evaluation_id') not in evaluations]
+    orphan = [evaluation_id for evaluation_id in outcome_ids if evaluation_id not in evaluations]
     if orphan:
         report.warning(path, f'outcome without evaluation count={len(orphan)}')
-    missing_filters = sum(not mismatch.get('filters_available') for row in evaluations.values() for mismatch in row.get('mismatches') or [])
+    missing_filters = sum(missing for missing, _stale in evaluations.values())
     if missing_filters:
         report.info(path, f'pre-entry mismatches without cached filters={missing_filters}')
-    stale = sum(str(row.get('freshness_status')) == 'STALE' for row in evaluations.values())
+    stale = sum(is_stale for _missing, is_stale in evaluations.values())
     if stale:
         report.warning(path, f'stale pre-entry evidence count={stale}')
 
@@ -1237,8 +1248,11 @@ def _audit_ml_dataset_artifact(project_dir, report):
             if not path or not os.path.isfile(path):
                 stale.append(name); continue
             import hashlib
+            hasher = hashlib.sha256()
             with open(path, 'rb') as source_file:
-                digest = hashlib.sha256(source_file.read()).hexdigest()
+                for chunk in iter(lambda: source_file.read(1 << 20), b''):
+                    hasher.update(chunk)
+            digest = hasher.hexdigest()
             if digest != expected:
                 stale.append(name)
         if stale:
