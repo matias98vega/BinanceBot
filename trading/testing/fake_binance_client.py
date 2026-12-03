@@ -390,7 +390,7 @@ class FakeBinanceClient:
         raise NotImplementedError(f'Fake futures signed endpoint: {method} {path}')
     fut_signed = futures_signed
 
-    def clean_dust(self, dry_run=True):
+    def clean_dust(self, dry_run=True, exclude_assets=None):
         self._call('clean_dust', dry_run=dry_run)
         if not dry_run: raise NotImplementedError('Fake dust conversion intentionally unsupported')
         return [], 'DRY-RUN: no fake dust'

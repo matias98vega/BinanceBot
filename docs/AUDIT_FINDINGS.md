@@ -64,9 +64,9 @@ Severidad:
 | F-30 | Media | RESUELTO (desplegado 2026-12-03, `e89374c`) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
 | F-31 | Alta | RESUELTO (instalado y desplegado 2026-12-03, `e89374c`) | El deploy nunca borra releases viejas y llena el disco |
 | F-32 | Alta | RESUELTO (desplegado 2026-12-03, `e89374c`) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
-| F-33 | Alta | RESUELTO para cierres nuevos (mergeado; deploy pendiente); backfill pendiente de aprobación | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
+| F-33 | Alta | RESUELTO para cierres nuevos; ajuste histórico aprobado (script en v1.17, lo aplica el operador) | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
 | F-34 | Alta | RESUELTO para cierres nuevos (mergeado; deploy pendiente); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
-| F-35 | Media | ABIERTO | El capital de Telegram ignora las monedas que quedan en Spot |
+| F-35 | Media | PARCIAL: limpieza semanal de polvo activada (v1.17); falta mostrar las monedas en Telegram | El capital de Telegram ignora las monedas que quedan en Spot |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -980,7 +980,7 @@ ni la `bot_version`.
 
 ## F-33 — El registro de capital nunca recibe el PnL realizado
 
-- **Severidad:** Alta · **Estado:** RESUELTO para cierres nuevos (mergeado; deploy pendiente); backfill pendiente de aprobación
+- **Severidad:** Alta · **Estado:** RESUELTO para cierres nuevos; ajuste histórico aprobado (script en v1.17, lo aplica el operador)
 - **Archivo:** `trading/capital_ledger.py` (`register_realized_pnl`,
   `register_commission`, `register_funding_fee`), `trading/capital_accounting.py`.
 - **Origen:** pregunta del operador sobre "UNEXPLAINED_DIFFERENCE" en Telegram, 2026-12-03.
@@ -1008,6 +1008,19 @@ real. Las comisiones ya van descontadas del PnL (convención
 funding de Futures y el backfill de los trades anteriores (requiere aprobación);
 hasta entonces el estado contable sigue en `UNEXPLAINED_DIFFERENCE`. Versión
 `v1.16-net-pnl-accounting`.
+
+**Ajuste histórico (aprobado por el operador el 2026-12-03).** El operador
+confirmó que no hubo depósitos ni retiros desde el bootstrap y aprobó registrar
+una sola vez la diferencia como PnL de trading histórico, en lugar de cargar
+trade por trade. `trading/record_historical_pnl_adjustment.py` es de solo
+lectura por defecto (consultas firmadas GET, sin órdenes) y muestra la
+diferencia; con `--apply --amount X` escribe un único `realized_pnl`
+(`reference_id = historical-pnl-adjustment-pre-v1.16`) solo si la observación
+está completa, no hay posiciones abiertas (su PnL no realizado se valúa sin
+comisiones), el estado es `UNEXPLAINED_DIFFERENCE`, la diferencia recién
+calculada coincide con X (tolerancia 0,50) y el ajuste no existe. No reescribe
+ni borra líneas del ledger. Lo ejecuta el operador en el VPS, idealmente
+después de la primera limpieza de polvo. Versión `v1.17-dust-cleaning`.
 
 ---
 
@@ -1084,7 +1097,7 @@ no se registran en el ledger.
 
 ## F-35 — El capital de Telegram ignora las monedas que quedan en Spot
 
-- **Severidad:** Media · **Estado:** ABIERTO
+- **Severidad:** Media · **Estado:** PARCIAL: limpieza semanal de polvo activada (v1.17); falta mostrar las monedas en Telegram
 - **Archivo:** página Capital de `trading/telegram_commands.py` y su origen en
   `bot_state.py`.
 - **Origen:** misma investigación que F-33, 2026-12-03.
@@ -1098,6 +1111,17 @@ el limpiador de polvo no convierte (`AUTO_CLEAN_DUST=False` por defecto).
 **Corrección propuesta.** Mostrar el valor de las monedas Spot por separado
 del USDT libre. Convertir o vender los restos es una orden real y requiere
 aprobación del operador.
+
+**Limpieza de polvo (aprobada por el operador el 2026-12-03).**
+`AUTO_CLEAN_DUST` pasa a `True` y `DUST_CLEAN_DRY_RUN` a `False` por defecto:
+los lunes (`DUST_CLEAN_DAY`) el ciclo convierte a BNB, un activo por hora, las
+monedas de menos de 5 USDT. Nunca convierte USDT, USDC ni BNB, ni las monedas de
+una posición LONG que el bot sigue. Un error transitorio (red, 429, 5xx) se
+reintenta a la hora siguiente; solo los rechazos definitivos cierran la semana.
+En simulación informa una vez y cierra la semana, en lugar de repetirse cada
+hora. El `.env` puede desactivarla. Pendiente:
+mostrar en la página Capital el valor de las monedas Spot. Versión
+`v1.17-dust-cleaning`.
 
 ---
 
@@ -1164,3 +1188,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-31 (seguimiento), F-32 | [PR #20](https://github.com/matias98vega/BinanceBot/pull/20) | Limpieza de `/var/tmp` del deploy y appends JSONL seguros ante ENOSPC; `e89374c` desplegado (v1.14) y automatizador reinstalado a las 20:43Z |
 | 2026-12-03 | S-05 (aprobado); F-33, F-34, F-35 abiertos | PR (v1.15) | Pausa de entradas LONG; registro de la investigación contable con evidencia de Binance |
 | 2026-12-03 | F-33, F-34 (cierres nuevos) | PR (v1.16) | PnL neto de comisiones en todas las rutas de cierre; costo completo de la entrada LONG; cada cierre se registra en el ledger de capital |
+| 2026-12-03 | F-33 (ajuste histórico), F-35 (parcial) | PR (v1.17) | Limpieza semanal de polvo activada; script de un solo uso para registrar el resultado histórico en el ledger (aprobado por el operador) |

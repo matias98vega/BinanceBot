@@ -1101,7 +1101,7 @@ def get_max_long_positions(usdt_free):
     return 1
 
 
-def clean_dust(dry_run=True):
+def clean_dust(dry_run=True, exclude_assets=None):
     """
     Convierte activos residuales (polvo) a BNB via /sapi/v1/asset/dust.
     Solo convierte si el valor total supera DUST_MIN_VALUE_USD.
@@ -1137,6 +1137,9 @@ def clean_dust(dry_run=True):
             continue
         if asset in config.DUST_PROTECTED:
             continue
+        # Coins of a position the bot still tracks are never converted (F-35).
+        if exclude_assets and asset in exclude_assets:
+            continue
 
         sym = asset + 'USDT'
         price = all_prices.get(sym, 0)
@@ -1159,6 +1162,7 @@ def clean_dust(dry_run=True):
 
     # Procesar UN activo por llamada (rate limit 1/hora)
     # Intentar cada uno hasta que uno funcione
+    transient = False
     for asset in dust_assets:
         try:
             result = spot_signed('POST', '/sapi/v1/asset/dust', {'asset': asset})
@@ -1175,11 +1179,18 @@ def clean_dust(dry_run=True):
             err_body = body.decode() if body else str(e)
             if '32110' in err_body:  # rate limit activo
                 return [], f'Rate limit activo, reintentando en el próximo ciclo'
-            # Otro error 400 (saldo insuficiente, par no soportado) → saltar
+            # 429 o 5xx: transitorio, se reintenta la hora siguiente.
+            if e.code == 429 or e.code >= 500:
+                transient = True
+            # Otro error 4xx (saldo insuficiente, par no soportado) → saltar
             continue
         except Exception:
+            # Red o timeout: transitorio.
+            transient = True
             continue
 
+    if transient:
+        return [], 'Conversión de polvo fallida por un error transitorio; se reintenta'
     return [], 'Ningún activo pudo convertirse en este ciclo'
 
 def _write_lock_info(lock_fd):
