@@ -1093,6 +1093,28 @@ Telegram suman PnL bruto (antes de v1.16) y neto (desde v1.16); para comparar,
 filtrar por versión. Los cierres simulados (`DRY_RUN` o posiciones `dry_run`)
 no se registran en el ledger.
 
+**Conciliación con el exchange.** `trading/fee_reconciliation.py` corre al final
+de cada ciclo (fuera de `DRY_RUN`), con hasta 3 trades por ciclo. Toma los
+trades cerrados hace más de 10 minutos y menos de 30 días cuyo cierre está en el
+ledger (`trade-close:<id>`), y lee sus ejecuciones con GET firmados:
+`myTrades` en Spot, en ventanas de 23 horas, y `userTrades` en Futures. Calcula
+el PnL real con las comisiones reales: en LONG, ventas − compras − comisiones
+no pagadas en la moneda; en SHORT, `realizedPnl` − comisiones. Escribe una línea
+por trade en `data/history/fee_reconciliation.jsonl` y registra en el ledger,
+una sola vez, la diferencia real − estimado como `realized_pnl`
+(`fee-reconcile:<id>`). Si otro trade del mismo símbolo se superpone en la
+ventana queda `AMBIGUOUS`; si las cantidades no cuadran, el trade duró más de 7
+días o Binance rechaza la consulta (4xx) queda `MISMATCH`; en esos casos no
+registra nada. Los trades cerrados antes del ajuste histórico quedan
+`COVERED_BY_HISTORICAL_ADJUSTMENT`, porque ese ajuste ya absorbe su resultado
+real. Un error de red, 429 o 5xx se reintenta en el ciclo siguiente. Corre
+después de guardar el estado y con un presupuesto de 20 segundos por ciclo. No toca `trades.jsonl`, el estado ni el PnL diario que usa el límite
+de pérdida, así que no cambia decisiones de trading y no requiere nueva
+`bot_version`. La página Capital muestra los trades conciliados, el PnL estimado
+contra el real y las comisiones reales. Aproximaciones: la comisión en BNB se
+valúa al precio actual, y en LONG el resto sin vender queda como costo, como en
+el estimado. Pendiente: que las estadísticas por trade usen el PnL conciliado.
+
 ---
 
 ## F-35 — El capital de Telegram ignora las monedas que quedan en Spot
@@ -1200,3 +1222,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-33, F-34 (cierres nuevos) | PR (v1.16) | PnL neto de comisiones en todas las rutas de cierre; costo completo de la entrada LONG; cada cierre se registra en el ledger de capital |
 | 2026-12-03 | F-33 (ajuste histórico), F-35 (parcial) | PR (v1.17) | Limpieza semanal de polvo activada; script de un solo uso para registrar el resultado histórico en el ledger (aprobado por el operador) |
 | 2026-12-03 | F-35 | PR | La página Capital de Telegram muestra el valor de las monedas Spot fuera de posiciones y el total con ellas |
+| 2026-12-03 | F-33, F-34 (comisiones reales) | PR | Conciliación de cada trade cerrado con sus ejecuciones en Binance; la diferencia con el estimado se registra en el ledger |
