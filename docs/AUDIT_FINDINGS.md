@@ -920,8 +920,8 @@ su estado.
 
 **Resolución.** `auto_deploy.sh` borra en cada corrida las releases viejas y su
 venv: conserva la activa y las 2 más recientes, y nunca borra nada en uso ni en
-construcción. Antes de desplegar exige 1 GB libre; si no lo hay, no despliega y
-avisa. Quedan dos pasos manuales en el VPS: liberar disco la primera vez y
+construcción; una release fallida no cuenta entre las conservadas. Con menos
+de 1 GB libre avisa una vez por día y no despliega ni pausa entradas. Quedan dos pasos manuales en el VPS: liberar disco la primera vez y
 reinstalar la copia root (`sudo bash ops/install_auto_deploy.sh`), porque el
 timer no ejecuta el archivo del repositorio.
 

@@ -303,25 +303,47 @@ printf '%s\n' "$(sed -n '1p' "$TMP/release/.release-commit")" > "$TMP/releases/r
 mkdir -p "$TMP/releases/rel1/trading" && printf '{"positions": []}\n' > "$TMP/releases/rel1/trading/state.json"
 mkdir -p "$TMP/proc/5151"
 printf 'python3\0%s/releases/rel2/trading/bot.py\0' "$TMP" > "$TMP/proc/5151/cmdline"
+# rel6 is the newest but failed (rolled back): it never counts as a keeper.
+mkdir -p "$TMP/releases/rel6" "$TMP/venvs/rel6" && touch "$TMP/state/failed-rel6"
+# rel0 is old but its venv is the current one: the release is kept.
+mkdir -p "$TMP/releases/rel0" && touch -d "2026-11-01T00:00:00Z" "$TMP/releases/rel0"
+mkdir -p "$TMP/venvs/rel0" && ln -s "$TMP/venvs/rel0" "$TMP/releases/rel1/.venv"
 out="$(AUTO_DEPLOY_KEEP_RELEASES=2 run)"
+[[ ! -e "$TMP/releases/rel6" && ! -e "$TMP/venvs/rel6" ]] || fail "A25 failed release must be pruned: $out"
+[[ -d "$TMP/releases/rel0" && -d "$TMP/venvs/rel0" && "$out" == *PRUNE_SKIPPED_CURRENT_VENV* ]] || fail "A25 current venv kept: $out"
 for keep in rel1 rel5 rel4 rel2; do
   [[ -d "$TMP/releases/$keep" ]] || fail "A25 $keep must be kept: $out"
 done
 [[ -d "$TMP/venvs/rel1" && -d "$TMP/venvs/rel2" ]] || fail "A25 current and in-use venvs kept"
 [[ ! -e "$TMP/releases/rel3" && ! -e "$TMP/venvs/rel3" ]] || fail "A25 rel3 must be pruned: $out"
 [[ "$out" == *PRUNED*rel3* && "$out" == *PRUNE_SKIPPED_IN_USE*rel2* ]] || fail "A25 log: $out"
-rm -rf "$TMP/proc/5151"
+# A build in progress (protected from the leftover sweep by a running deploy)
+# is never pruned either.
+mkdir -p "$TMP/releases/rel7.building" "$TMP/proc/4343"
+touch -d "2026-10-01T00:00:00Z" "$TMP/releases/rel7.building"
+printf 'bash\0/x/ops/deploy_immutable_release.sh\0' > "$TMP/proc/4343/cmdline"
+AUTO_DEPLOY_KEEP_RELEASES=0 run >/dev/null
+[[ -d "$TMP/releases/rel7.building" ]] || fail "A25 a build in progress is never pruned"
+rm -rf "$TMP/proc/4343" "$TMP/releases/rel7.building" "$TMP/proc/5151"
 rm -f "$TMP/current" && ln -s "$TMP/release" "$TMP/current"
 pass "A25 old releases pruned, current, newest two and in-use kept"
 
-# A26 low free disk blocks the deploy and alerts once; nothing is built.
+# A26 low free disk alerts once a day even when up to date, blocks a pending
+# deploy before waiting for flat (no entry drain), and nothing is built.
+set_current "$(git -C "$TMP/origin.git" rev-parse main)"
+positions '[]'
+out="$(AUTO_DEPLOY_MIN_FREE_MB=999999999 run)"
+[[ "$out" == *LOW_DISK* && "$out" == *UP_TO_DATE* ]] || fail "A26 up to date low disk: $out"
+[[ "$(notifies 'Poco disco')" == 1 ]] || fail "A26 low disk must alert while up to date"
 T19="$(new_commit feature19)"
 before="$(calls)"
+positions '[{"id": "long_X"}]'
 out="$(AUTO_DEPLOY_MIN_FREE_MB=999999999 run)"
-[[ "$out" == *BLOCKED_LOW_DISK* && "$(calls)" == "$before" ]] || fail "A26 low disk: $out"
-AUTO_DEPLOY_MIN_FREE_MB=999999999 run >/dev/null
-[[ "$(notifies 'poco disco')" == 1 ]] || fail "A26 low disk must notify once"
+[[ "$out" == *BLOCKED_LOW_DISK* && "$out" != *WAITING_FOR_FLAT* && "$(calls)" == "$before" ]] || fail "A26 low disk: $out"
 [[ ! -e "$TMP/drain" ]] || fail "A26 low disk must not hold entries"
+positions '[]'
+AUTO_DEPLOY_MIN_FREE_MB=999999999 run >/dev/null
+[[ "$(notifies 'Poco disco')" == 1 ]] || fail "A26 low disk must alert once a day"
 out="$(run)"
 [[ "$out" == *outcome=deployed* ]] || fail "A26 deploys once there is space: $out"
 pass "A26 low disk blocks the deploy without pausing trading"

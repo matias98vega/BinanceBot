@@ -234,6 +234,12 @@ prune_old_releases() {
     path="${path%/}"
     [[ -n "$path" && "$path" != *.building && ! -L "$path" && -d "$path" ]] || continue
     [[ "$(readlink -f "$path")" == "$current" ]] && continue
+    # A failed or rolled-back release is no rollback target: never keep it
+    # in place of an older release that ran fine.
+    if [[ -e "${STATE_DIR}/failed-${path##*/}" ]]; then
+      doomed+=("$path")
+      continue
+    fi
     if (( kept < KEEP_RELEASES )); then
       kept=$((kept + 1))
       continue
@@ -267,6 +273,18 @@ prune_old_releases() {
 # Free megabytes on the filesystem that holds the releases, or empty.
 free_mb() {
   df -Pm "$RELEASES_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }'
+}
+
+# True (and alerts once a day) when free space is below MIN_FREE_MB, whether
+# or not a deploy is pending: a full disk also stops the bot itself.
+low_disk() {
+  local free
+  free="$(free_mb)"
+  [[ -n "$free" ]] && (( free < MIN_FREE_MB )) || return 1
+  say "LOW_DISK free_mb=${free} min_mb=${MIN_FREE_MB}"
+  notify_once low-disk "$(date -u +%F)" CRITICAL "Poco disco en el VPS" \
+    "Quedan ${free} MB libres (mínimo ${MIN_FREE_MB}). El bot puede fallar al escribir y no se despliegan versiones nuevas. Liberar espacio."
+  return 0
 }
 
 # Book a pre-cutover interruption. Returns 1 when the commit is now failed.
@@ -382,6 +400,8 @@ main() {
     return 0
   fi
   prune_old_releases
+  local disk_low=0
+  low_disk && disk_low=1
 
   # Bounded: the unit has no timeout (so a deploy is never killed midway), and a
   # hung fetch would otherwise hold the lock and block every later run.
@@ -430,6 +450,14 @@ main() {
     return 0
   fi
 
+  # Checked before waiting for flat: a deploy that cannot run must not pause
+  # entries while positions are open (low_disk already alerted).
+  if (( disk_low )); then
+    say "BLOCKED_LOW_DISK target=${target}"
+    drain_off
+    return 0
+  fi
+
   local positions
   positions="$(open_position_count)"
   if [[ "$positions" != "0" ]]; then
@@ -462,16 +490,6 @@ main() {
     drain_off
     notify_once leftover "$target" WARNING "Auto-deploy bloqueado" \
       "Quedó una compilación incompleta que no se puede limpiar sola; no se despliega ${target:0:7}. Revisar /opt/binancebot."
-    return 0
-  fi
-
-  local free
-  free="$(free_mb)"
-  if [[ -n "$free" ]] && (( free < MIN_FREE_MB )); then
-    say "BLOCKED_LOW_DISK free_mb=${free} min_mb=${MIN_FREE_MB} target=${target}"
-    drain_off
-    notify_once low-disk "$target" CRITICAL "Deploy bloqueado: poco disco" \
-      "Quedan ${free} MB libres (mínimo ${MIN_FREE_MB}); no se despliega ${target:0:7}. Liberar espacio en el VPS."
     return 0
   fi
 
