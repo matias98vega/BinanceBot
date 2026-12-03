@@ -100,8 +100,18 @@ class RebalanceDiagnosticsTests(unittest.TestCase):
         self.ledger_file = os.path.join(self.tmpdir.name, "capital_ledger.jsonl")
         self.ledger_patch = patch.object(rebalance, "REBALANCE_LEDGER_FILE", self.ledger_file)
         self.ledger_patch.start()
+        # The capital page performs a signed live account read; keep it offline
+        # (audit F-11). An incomplete observation is what the page shows when
+        # Binance is unreachable, so the rendered rebalance block is unchanged.
+        import reconcile_capital_ledger
+        self.observe_patch = patch.object(
+            reconcile_capital_ledger, 'observe_capital',
+            return_value={'errors': ['offline_test_fixture']},
+        )
+        self.observe_patch.start()
 
     def tearDown(self):
+        self.observe_patch.stop()
         self.status_patch.stop()
         self.ledger_patch.stop()
         self.tmpdir.cleanup()

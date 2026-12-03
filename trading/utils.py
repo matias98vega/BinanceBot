@@ -242,6 +242,11 @@ def _is_unsafe_to_resend(req_or_url):
     return False
 
 
+def _blocked_by_offline_guard(error):
+    import offline_guard
+    return isinstance(getattr(error, 'reason', error), offline_guard.OfflineTestNetworkError)
+
+
 def _urlopen(req_or_url, timeout=10):
     # Rate-limit responses (429/418) are rejections and stay retryable.
     non_idempotent = _is_unsafe_to_resend(req_or_url)
@@ -272,6 +277,8 @@ def _urlopen(req_or_url, timeout=10):
                 raise  # errores 4xx (bad request, etc.) no tiene sentido reintentar
         except (urllib.error.URLError, socket.timeout, OSError) as e:
             last_err = e
+            if _blocked_by_offline_guard(e):
+                raise  # test sin mock (F-11): fallar ya, sin backoff
             if non_idempotent:
                 raise  # resultado desconocido: el caller lo resuelve
             if attempt < config.NET_RETRIES:
@@ -1146,47 +1153,6 @@ def clean_dust(dry_run=True):
 
     return [], 'Ningún activo pudo convertirse en este ciclo'
 
-def _pid_exists(pid):
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
-def _read_lock_info(path):
-    try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-def _lock_is_stale(path):
-    if not os.path.exists(path):
-        return False
-    info = _read_lock_info(path)
-    return not _pid_exists(info.get('pid'))
-
-
-def _remove_stale_lock(path):
-    if _lock_is_stale(path):
-        try:
-            os.remove(path)
-            return True
-        except OSError:
-            return False
-    return False
-
-
 def _write_lock_info(lock_fd):
     info = {
         'pid': os.getpid(),
@@ -1202,57 +1168,81 @@ def _write_lock_info(lock_fd):
         os.fsync(lock_fd.fileno())
     except OSError:
         pass
-    lock_fd._lock_path = config.LOCK_FILE
     lock_fd._lock_pid = os.getpid()
 
 
-def _lock_owned_by_current_process(path):
-    info = _read_lock_info(path)
-    return info.get('pid') == os.getpid()
+def _open_lock_file(path):
+    """Open the permanent lock file, returning (file, writable).
+
+    The file outlives every run, so it may have been created by another user
+    (for example a maintenance script run with sudo). An existing file is
+    opened without O_CREAT, which /tmp's protected_regular would refuse for
+    a file we do not own, and falls back to read-only: ``flock`` only needs
+    an open descriptor, so the mutual exclusion still holds.
+    """
+    if os.name == 'nt':
+        return open(path, 'a+', encoding='utf-8'), True
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            return _open_lock_file(path)
+    except PermissionError:
+        return os.fdopen(os.open(path, os.O_RDONLY), 'r', encoding='utf-8'), False
+    return os.fdopen(fd, 'r+', encoding='utf-8'), True
 
 
 def acquire_lock():
+    """Take the process-wide bot/Guardian lock, or return None if it is held.
+
+    The lock file is never deleted (audit F-09). Deleting it let a second
+    process create a fresh inode and lock that while the first still held the
+    old, unlinked one, so the bot and the Guardian could run at once. The OS
+    releases ``flock`` when the holder exits, so a crashed process never
+    leaves a lock behind; the pid written inside is only informational.
+    """
     lock_dir = os.path.dirname(config.LOCK_FILE)
     if lock_dir:
         os.makedirs(lock_dir, exist_ok=True)
-    _remove_stale_lock(config.LOCK_FILE)
-    lock_fd = open(config.LOCK_FILE, 'a+', encoding='utf-8')
+    lock_fd, writable = _open_lock_file(config.LOCK_FILE)
     try:
         lock_fd.seek(0)
         if os.name == 'nt':
             msvcrt.locking(lock_fd.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        _write_lock_info(lock_fd)
+        if writable:
+            _write_lock_info(lock_fd)
+        else:
+            logging.warning('LOCK file %s is not writable by this user; locked without holder info',
+                            config.LOCK_FILE)
+            lock_fd._lock_pid = None
         return lock_fd
     except (BlockingIOError, OSError):
         lock_fd.close()
         return None
 
+
 def release_lock(lock_fd):
-    if lock_fd:
-        path = getattr(lock_fd, '_lock_path', config.LOCK_FILE)
-        owned = getattr(lock_fd, '_lock_pid', None) == os.getpid()
-        removed = False
-        try:
-            if owned and os.name != 'nt':
-                os.remove(path)
-                removed = True
-        except OSError:
-            removed = False
-        try:
-            if os.name == 'nt':
+    """Clear the holder info and release the lock; the file itself stays."""
+    if not lock_fd:
+        return
+    owned = getattr(lock_fd, '_lock_pid', None) == os.getpid()
+    try:
+        if owned:
+            try:
                 lock_fd.seek(0)
-                msvcrt.locking(lock_fd.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        finally:
-            lock_fd.close()
-        if owned and not removed and os.path.exists(path):
-            for _ in range(5):
-                try:
-                    if _lock_owned_by_current_process(path):
-                        os.remove(path)
-                    break
-                except OSError:
-                    time.sleep(0.1)
+                lock_fd.truncate()
+                lock_fd.flush()
+            except OSError:
+                pass
+        if os.name == 'nt':
+            lock_fd.seek(0)
+            msvcrt.locking(lock_fd.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    finally:
+        lock_fd.close()
+

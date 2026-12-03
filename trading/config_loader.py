@@ -4,6 +4,12 @@ import os
 import tempfile
 from dataclasses import dataclass
 
+import offline_guard
+
+# Audit F-11: every module that reads configuration (config.py, telegram,
+# dashboard) goes through here, so test processes never reach Binance.
+offline_guard.install_if_test_process()
+
 
 TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)

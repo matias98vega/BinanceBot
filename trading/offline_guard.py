@@ -1,0 +1,88 @@
+"""Block outbound network access from test processes (audit F-11).
+
+Some tests reached the real Binance API (signed account reads when the VPS
+``.env`` was loaded) through code paths nobody mocked. Importing ``config_loader``
+installs this guard whenever the process is a test run, so any such leak
+fails fast and loudly instead of talking to the exchange.
+
+Production processes are never affected: the guard only activates under the
+test detection that already keeps tests from writing production analytics
+and operational state (``BINANCEBOT_TEST_MODE`` or a
+``unittest``/``discover``/``pytest`` argv). It deliberately ignores
+``BINANCEBOT_DISABLE_EXTERNAL_NOTIFICATIONS``, which only mutes alerts.
+Loopback and Unix sockets stay allowed for local fixtures.
+"""
+
+import ipaddress
+import os
+import socket
+import sys
+
+_installed = False
+_original_connect = socket.socket.connect
+_original_connect_ex = socket.socket.connect_ex
+_original_create_connection = socket.create_connection
+
+
+class OfflineTestNetworkError(ConnectionRefusedError):
+    """Raised when a test process tries to reach a non-local host."""
+
+
+def _is_local(address):
+    if not isinstance(address, tuple) or not address:
+        return True  # AF_UNIX paths and other non-IP families
+    host = str(address[0]).strip('[]').lower()
+    if host in {'localhost', 'localhost.localdomain', ''}:
+        return True
+    try:
+        return ipaddress.ip_address(host.split('%', 1)[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def _check(address):
+    if not _is_local(address):
+        raise OfflineTestNetworkError(
+            f'OFFLINE_TEST_GUARD: outbound connection to {address!r} blocked in a test process; '
+            'mock the client instead'
+        )
+
+
+def _guarded_connect(self, address):
+    _check(address)
+    return _original_connect(self, address)
+
+
+def _guarded_connect_ex(self, address):
+    _check(address)
+    return _original_connect_ex(self, address)
+
+
+def _guarded_create_connection(address, *args, **kwargs):
+    _check(address)
+    return _original_create_connection(address, *args, **kwargs)
+
+
+def is_test_process(argv=None, environ=None):
+    environ = os.environ if environ is None else environ
+    argv = sys.argv if argv is None else argv
+    if str(environ.get('BINANCEBOT_TEST_MODE') or '').strip().lower() in {'1', 'true', 'yes'}:
+        return True
+    text = ' '.join(str(arg).lower() for arg in argv)
+    return 'unittest' in text or 'discover' in text or 'pytest' in text
+
+
+def install():
+    global _installed
+    if _installed:
+        return
+    socket.socket.connect = _guarded_connect
+    socket.socket.connect_ex = _guarded_connect_ex
+    socket.create_connection = _guarded_create_connection
+    _installed = True
+
+
+def install_if_test_process():
+    if is_test_process():
+        install()
+    return _installed

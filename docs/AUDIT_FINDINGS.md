@@ -40,9 +40,9 @@ Severidad:
 | F-06 | Alta | RESUELTO (mergeado; deploy pendiente) | `save_state` no es atómico |
 | F-07 | Alta | RESUELTO (mergeado; deploy pendiente) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
 | F-08 | Alta | RESUELTO (mergeado; deploy pendiente) | Fallo de contexto BTC opera como `neutral` (fail-open) |
-| F-09 | Media | ABIERTO | Carrera en el lock: un lock vacío se considera stale y se borra |
+| F-09 | Media | RESUELTO (mergeado; deploy pendiente) | Carrera en el lock: un lock vacío se considera stale y se borra |
 | F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
-| F-11 | Media | ABIERTO | Tests que llaman a Binance real |
+| F-11 | Media | RESUELTO (mergeado; deploy pendiente) | Tests que llaman a Binance real |
 | F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
 | F-13 | Baja | ABIERTO | Tests dependientes del orden de importación y con `sleep` reales |
 | F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
@@ -314,7 +314,7 @@ preventivos por momentum y empuja el rebalance hacia 50/50 con datos falsos.
 
 ## F-09 — Carrera en el lock
 
-- **Severidad:** Media · **Estado:** ABIERTO
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); deploy pendiente)
 - **Archivo:** `trading/utils.py:1114` (`_lock_is_stale`, `_remove_stale_lock`).
 
 **Problema.** Si el archivo de lock está vacío (entre su creación y la escritura
@@ -324,6 +324,28 @@ pueden correr a la vez.
 
 **Corrección propuesta.** No borrar el archivo de lock nunca. `flock` se libera
 solo al morir el proceso.
+
+### Resolución
+
+- **Evidencia:** en el VPS, `binancebot.service` y `binancebot-guardian.service`
+  corren como `binancebot` con `PrivateTmp=no` y comparten
+  `/tmp/trading_bot.lock`. El lock es lo único que impide que corran a la vez.
+- **Qué:** el archivo de lock ya no se borra nunca, ni al adquirir ni al
+  liberar (borrarlo al liberar tenía la misma carrera: otro proceso podía haber
+  abierto el inode viejo). Al liberar se vacía el contenido mientras se sostiene
+  el `flock`. `healthcheck` interpreta un lock vacío como `ABSENT`.
+- **Por qué alcanza:** el kernel libera `flock` cuando el proceso muere, así
+  que un lock "stale" no puede bloquear; el pid adentro es solo informativo.
+- **Ajuste por revisión:** como el archivo ahora es permanente, puede haberlo
+  creado otro usuario (por ejemplo un script de mantenimiento con `sudo`). Un
+  archivo existente se abre sin `O_CREAT` (que `protected_regular` rechaza en
+  `/tmp` para archivos ajenos) y, si no hay permiso de escritura, en solo
+  lectura: `flock` funciona igual, solo se omite el pid informativo.
+- **Transición:** el código anterior a v1.9 todavía borra el lock. La carrera
+  queda cerrada cuando bot y Guardian corren v1.9 (el deploy cambia ambos a la
+  vez).
+- **Prevención:** `trading/test_process_lock.py` (2 de 7 casos fallaban con el
+  código anterior: el robo de un lock vacío y el borrado al liberar).
 
 ## F-10 — Auto-blacklist "3 SL en 5 días" no persiste
 
@@ -339,7 +361,7 @@ atómica, ver F-18).
 
 ## F-11 — Tests que llaman a Binance real
 
-- **Severidad:** Media · **Estado:** ABIERTO
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); deploy pendiente)
 - **Archivos:** `trading/test_rebalance.py` (5 tests `test_telegram_*`), rutas
   `telegram_commands._render_page('capital')` →
   `analytics_engine.get_live_capital_accounting_stats` →
@@ -353,6 +375,27 @@ reales (de lectura), y vuelven la suite muy lenta por los backoffs.
 **Corrección propuesta.** Mockear la observación de capital en esos tests y
 agregar un guard global de red en la suite (por ejemplo en `sitecustomize.py`
 bajo `BINANCEBOT_TEST_MODE`) que haga fallar cualquier conexión saliente.
+
+### Resolución
+
+- **Qué:** los tests de la página `capital` mockean
+  `reconcile_capital_ledger.observe_capital` (observación incompleta, como
+  cuando Binance no responde). Además, `trading/offline_guard.py` bloquea toda
+  conexión saliente no local en procesos de test; lo instala
+  `config_loader.py` al importarse (lo usan `config.py`, Telegram y el
+  dashboard), así que cubre cualquier test que toque un cliente. Una conexión
+  bloqueada falla al instante, sin los reintentos con espera de `_urlopen`.
+- **Por qué no `sitecustomize.py`:** Python solo lo carga si la raíz del repo
+  está en `sys.path` al arrancar; con `python -m unittest discover -s trading`
+  no ocurre (se verificó: carga el `sitecustomize` del sistema).
+- **Producción:** el guard usa la misma detección que ya impide a los tests
+  escribir analytics y estado operativo (`BINANCEBOT_TEST_MODE` o argv de
+  `unittest`/`discover`/`pytest`). Ignora a propósito
+  `BINANCEBOT_DISABLE_EXTERNAL_NOTIFICATIONS`, que solo silencia alertas.
+  Loopback y sockets Unix siguen permitidos.
+- **Prevención:** `trading/test_offline_guard.py`. La suite completa con
+  sockets bloqueados ya no registra intentos de red, y la validación del
+  candidato en el deploy deja de esperar backoffs contra Binance.
 
 ## F-12 — Gate de deploy acoplado a v1.5→v1.7 y a hashes fijos
 
@@ -627,3 +670,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-12 (mitigación) | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Vaciado de entradas mientras un deploy espera cero exposición |
 | 2026-12-03 | F-24 (posición) | acción del operador | Cierre autorizado de `long_BNBUSDT_1796142975` (0.017 BNB a 563.49, +0.0646 USDT netos) |
 | 2026-12-03 | F-04, F-05, F-06, F-07, F-08 | [PR #9](https://github.com/matias98vega/BinanceBot/pull/9) | Gestión en pausa, guardado inmediato y atómico, Guardian LONG con saldo desconocido, sin operar sin contexto BTC |
+| 2026-12-03 | F-09, F-11 | [PR #10](https://github.com/matias98vega/BinanceBot/pull/10) | Lock de proceso permanente (sin carrera bot/Guardian) y tests sin acceso a Binance real |
