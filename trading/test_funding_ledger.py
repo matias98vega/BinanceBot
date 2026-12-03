@@ -96,8 +96,10 @@ class FundingLedgerTests(unittest.TestCase):
 
     def test_before_start_date_does_not_query(self):
         client = _Client([])
-        self.assertEqual(0, self._sync(client, now=fl.FUNDING_START - timedelta(hours=1)))
+        with patch.object(fl, '_ledger_state') as ledger:
+            self.assertEqual(0, self._sync(client, now=fl.FUNDING_START - timedelta(hours=1)))
         self.assertEqual([], client.calls)
+        ledger.assert_not_called()
 
     def test_api_error_leaves_status_untouched(self):
         class _Bad(_Client):
