@@ -12,6 +12,7 @@ import rebalance
 import risk_bookkeeping
 import residuals
 import shorts
+import trade_pnl
 import utils
 import partial_spot_long
 from spot_recovery_lock import is_spot_long_recovery_pending
@@ -366,7 +367,7 @@ def finalize_confirmed_partial_long(pos, state, result, out_fn, analytics):
 
     executed_qty = result['executed_quantity']
     fill_price = result['fill_price']
-    pnl_partial = (fill_price - entry) * executed_qty
+    pnl_partial = trade_pnl.long_net_pnl(pos, fill_price, executed_qty)
     pos['partial_taken'] = True
     pos['partial_pnl'] = round(pnl_partial, 4)
 
@@ -457,7 +458,7 @@ def check_partial_short(pos, state, binance, out_fn, analytics):
         if fill == 0:
             fill = price
 
-        pnl_partial = (entry - fill) * float(executed_qty)
+        pnl_partial = trade_pnl.short_net_pnl(entry, fill, float(executed_qty))
 
         tp_id = pos.get('tp_order_id', '')
         if tp_id:

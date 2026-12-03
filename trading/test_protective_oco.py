@@ -204,6 +204,16 @@ class OpenLongProtectiveOcoTests(unittest.TestCase):
         self.assertEqual(len(_lists(client)), 1, 'exactly one OCO on the exchange')
         self.assertEqual(position['oco_order_list_id'], str(_lists(client)[0]['orderListId']))
 
+    def test_entry_stores_full_cost_for_net_pnl(self):
+        client = self._client()
+        position, message = self.run_long(client)
+        self.assertIsNotNone(position, message)
+        buys = [o for o in client.state.orders.values()
+                if o.get('side') == 'BUY' and o.get('type') == 'MARKET']
+        self.assertEqual(1, len(buys))
+        self.assertAlmostEqual(float(buys[0]['cummulativeQuoteQty']), position['entry_cost_usdt'])
+        self.assertEqual(position['quantity'], position['entry_managed_qty'])
+
     def test_entry_adopts_its_own_oco_when_every_lookup_failed(self):
         client = self._client()
         with _lose_response(client, FakeBinanceError('Service unavailable', code=-1001, status=503)), \

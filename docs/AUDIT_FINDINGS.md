@@ -64,8 +64,8 @@ Severidad:
 | F-30 | Media | RESUELTO (desplegado 2026-12-03, `e89374c`) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
 | F-31 | Alta | RESUELTO (instalado y desplegado 2026-12-03, `e89374c`) | El deploy nunca borra releases viejas y llena el disco |
 | F-32 | Alta | RESUELTO (desplegado 2026-12-03, `e89374c`) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
-| F-33 | Alta | ABIERTO | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
-| F-34 | Alta | ABIERTO | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
+| F-33 | Alta | RESUELTO para cierres nuevos (mergeado; deploy pendiente); backfill pendiente de aprobación | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
+| F-34 | Alta | RESUELTO para cierres nuevos (mergeado; deploy pendiente); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
 | F-35 | Media | ABIERTO | El capital de Telegram ignora las monedas que quedan en Spot |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
@@ -980,7 +980,7 @@ ni la `bot_version`.
 
 ## F-33 — El registro de capital nunca recibe el PnL realizado
 
-- **Severidad:** Alta · **Estado:** ABIERTO
+- **Severidad:** Alta · **Estado:** RESUELTO para cierres nuevos (mergeado; deploy pendiente); backfill pendiente de aprobación
 - **Archivo:** `trading/capital_ledger.py` (`register_realized_pnl`,
   `register_commission`, `register_funding_fee`), `trading/capital_accounting.py`.
 - **Origen:** pregunta del operador sobre "UNEXPLAINED_DIFFERENCE" en Telegram, 2026-12-03.
@@ -999,11 +999,21 @@ PnL realizado neto y la comisión real (del fill del exchange), y el funding de
 Futures desde el historial de income. Cargar los trades pasados en el ledger es
 un backfill de históricos y requiere aprobación del operador.
 
+**Corrección.** `analytics.log_trade_close`, por donde pasan todos los cierres
+(ciclo, Guardian, parciales, preventivos), registra el PnL neto del cierre en el
+ledger con `capital_ledger.register_trade_close`, una sola vez por trade id
+(`reference_id = trade-close:<id>`); un proceso de test nunca escribe el ledger
+real. Las comisiones ya van descontadas del PnL (convención
+`realized_pnl_net_of_fees`), así que no se registran aparte. Pendiente: el
+funding de Futures y el backfill de los trades anteriores (requiere aprobación);
+hasta entonces el estado contable sigue en `UNEXPLAINED_DIFFERENCE`. Versión
+`v1.16-net-pnl-accounting`.
+
 ---
 
 ## F-34 — El PnL registrado por trade es bruto y no coincide con el exchange
 
-- **Severidad:** Alta · **Estado:** ABIERTO
+- **Severidad:** Alta · **Estado:** RESUELTO para cierres nuevos (mergeado; deploy pendiente); comisión real del exchange pendiente
 - **Archivo:** escritores de `data/history/trades.jsonl` (`history.record_trade_close`
   y sus llamadores en `longs.py`, `shorts.py`, `sl_guardian.py`,
   `orchestration/position_lifecycle.py`).
@@ -1035,6 +1045,40 @@ ganancia en un sistema que pierde.
 de fill, parciales, restos sin vender, cierres sin trade) con los fills reales
 por trade, y registrar el PnL neto desde el fill del exchange. Corregir
 registros históricos requiere aprobación del operador.
+
+**Causas encontradas en el código.**
+
+1. Todas las rutas de cierre calculaban `(salida − entrada) × qty × (1 − 2 × fee)`:
+   eso escala la ganancia en vez de pagar las comisiones. Un trade cerrado a su
+   precio de entrada quedaba en 0 en vez de perder ~0,2 % del nocional, y una
+   pérdida quedaba apenas reducida. Explica que las 384 salidas por
+   estancamiento sumen +0,23 en bruto. Los parciales no descontaban comisión
+   ninguna.
+2. En la entrada LONG, el bot paga todo `cummulativeQuoteQty` pero registra solo
+   la cantidad vendible tras la comisión en el activo base y el redondeo por
+   step (`_adjust_spot_qty`). El costo del resto nunca se contabilizaba, y ese
+   resto es el polvo que se acumula en Spot (F-35).
+3. Las tasas estimadas eran bajas: `BNB_FEE_RATE` 0,075 % asume descuento BNB,
+   pero la cuenta casi no tiene BNB; Futures usaba 0,04 % contra el 0,05 %
+   taker estándar.
+
+**Corrección.** `trading/trade_pnl.py` resta las comisiones sobre ambos
+nocionales (`SPOT_FEE_RATE` 0,1 %, `FUTURES_FEE_RATE` 0,05 %) y lo usan todas las
+rutas de cierre: ciclo, Guardian, parciales LONG y SHORT, y cierres
+preventivos. Los LONG nuevos guardan `entry_cost_usdt` y `entry_managed_qty`;
+el costo completo de la compra se reparte sobre las monedas gestionadas, así
+que el resto no vendible queda como costo (si después se convierte, es
+ganancia). Pendiente: leer la comisión real de cada fill del exchange en vez
+de estimarla, y el funding de los SHORT. Los trades históricos conservan su PnL
+bruto (corregirlos requiere aprobación). Versión `v1.16-net-pnl-accounting`.
+
+**Pendientes registrados en la revisión del PR #24.** El cierre LONG del
+Guardian contabiliza al precio leído antes de vender, no al fill de la orden
+MARKET (`_close_spot_market` no devuelve el precio). Un cierre preventivo que
+deja polvo no carga el costo de ese resto. Las estadísticas globales de
+Telegram suman PnL bruto (antes de v1.16) y neto (desde v1.16); para comparar,
+filtrar por versión. Los cierres simulados (`DRY_RUN` o posiciones `dry_run`)
+no se registran en el ledger.
 
 ---
 
@@ -1119,3 +1163,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | S-01 (aprobado), F-30; S-02/S-03 sin cambios | [PR #18](https://github.com/matias98vega/BinanceBot/pull/18) (v1.14) | Filtro de volumen con vela cerrada; huérfanos con OCO de resultado desconocido quedan registrados para adopción |
 | 2026-12-03 | F-31 (seguimiento), F-32 | [PR #20](https://github.com/matias98vega/BinanceBot/pull/20) | Limpieza de `/var/tmp` del deploy y appends JSONL seguros ante ENOSPC; `e89374c` desplegado (v1.14) y automatizador reinstalado a las 20:43Z |
 | 2026-12-03 | S-05 (aprobado); F-33, F-34, F-35 abiertos | PR (v1.15) | Pausa de entradas LONG; registro de la investigación contable con evidencia de Binance |
+| 2026-12-03 | F-33, F-34 (cierres nuevos) | PR (v1.16) | PnL neto de comisiones en todas las rutas de cierre; costo completo de la entrada LONG; cada cierre se registra en el ledger de capital |

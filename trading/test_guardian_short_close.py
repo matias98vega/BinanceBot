@@ -151,7 +151,7 @@ class GuardianShortCloseTests(unittest.TestCase):
         client = OfflineFuturesClient()
         saved, _, _ = self._run_guardian(client, _short_state())
 
-        expected = round((100.0 - 110.0) * 1.0 * (1 - sl_guardian.config.FUTURES_FEE_RATE * 2), 4)
+        expected = round((100.0 - 110.0) * 1.0 - (100.0 + 110.0) * 1.0 * sl_guardian.config.FUTURES_FEE_RATE, 4)
         self.assertEqual(saved[-1]['total_pnl_usdt'], expected)
 
     def test_unconfirmed_fill_lookup_keeps_position_and_protections(self):

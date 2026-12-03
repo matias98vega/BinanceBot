@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.15-long-entry-pause'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.16-net-pnl-accounting'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -439,7 +439,7 @@ VERSION_HISTORY = [
         'version': 'v1.15-long-entry-pause',
         'label': 'LONG entry pause',
         'started_at': '2026-12-03T21:54:47Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T22:11:44Z',
         'capabilities': [
             'New LONG entries are paused by operator decision (audit S-05); when the cycle would have scanned LONGs, the best candidate is recorded as rejected with its score',
             'Open LONG positions, rebalance and SHORT entries keep their previous behavior',
@@ -455,6 +455,31 @@ VERSION_HISTORY = [
         'fixes': [],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',
+    },
+    {
+        'version': 'v1.16-net-pnl-accounting',
+        'label': 'Net PnL accounting',
+        'started_at': '2026-12-03T22:11:44Z',
+        'ended_at': None,
+        'capabilities': [
+            'Trade PnL is net of estimated fees on both notionals (audit F-34)',
+            'New LONG positions charge the whole entry quote, including the unsellable remainder, to the managed coins',
+            'Each close books its net PnL in the capital ledger once per trade id (audit F-33)',
+            'New LONG entries stay paused (S-05)',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version and gross PnL',
+            'Fees are estimated with SPOT_FEE_RATE and FUTURES_FEE_RATE, not read from the exchange fills; Futures funding is not booked',
+            'Closes before this version are not in the capital ledger, so its accounting stays UNEXPLAINED_DIFFERENCE until an operator-approved backfill',
+            'Strategy, scoring, sizing, leverage and TP/SL levels are unchanged',
+        ],
+        'fixes': [
+            'Multiplicative fee formula that booked a trade closed at entry as 0 (audit F-34)',
+            'Capital ledger never received realized PnL (audit F-33)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'medium',
     },
 ]
 

@@ -1,3 +1,14 @@
+# 2026-12-03 — Net PnL accounting v1.16
+
+- New runtime `v1.16-net-pnl-accounting`; existing trades retain their opening version and their recorded (gross) PnL.
+- Behavioral capability `net-pnl-accounting-v1` is anchored to commit `e1b775df925e5b5a831f62b803500fb70706883b`.
+- Audit F-34: every close path (cycle, Guardian, LONG/SHORT partials, preventive closes) now subtracts estimated fees on both notionals through `trading/trade_pnl.py`, instead of `(exit - entry) * qty * (1 - 2 * fee)`, which booked a trade closed at entry as 0. New LONG positions store `entry_cost_usdt` and `entry_managed_qty`, so the unsellable remainder of the buy is charged as cost.
+- Fee estimates: `SPOT_FEE_RATE` 0.1% (no BNB discount) and `FUTURES_FEE_RATE` 0.05% (standard taker).
+- Audit F-33: each close books its net PnL in `data/history/capital_ledger.jsonl` once per trade id. Earlier closes are not backfilled (operator approval required), so the accounting status stays `UNEXPLAINED_DIFFERENCE` until then.
+- The daily PnL that feeds the daily-loss limit is now net, which makes that limit stricter.
+- Data note: compare PnL, win rate and profit factor only within `bot_version` >= v1.16; earlier versions report gross PnL. A trade at breakeven now counts as a small loss.
+- New LONG entries stay paused (S-05).
+
 # 2026-12-03 — LONG entry pause v1.15
 
 - New runtime `v1.15-long-entry-pause`; existing trades retain their opening version.

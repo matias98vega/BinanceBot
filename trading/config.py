@@ -127,7 +127,8 @@ STALE_MAX_HOURS      = 12     # salir SIEMPRE después de 12h (aunque esté en p
 COOLDOWN_AFTER_SL    = True   # no reentrar en el mismo par tras un SL
 COOLDOWN_HOURS       = 8      # horas que dura el cooldown tras un SL
 BNB_FEE_RATE         = 0.00075  # fee spot con BNB
-FUTURES_FEE_RATE     = 0.0004   # fee futures taker
+SPOT_FEE_RATE        = 0.001    # fee spot estimada para el PnL neto (sin descuento BNB; audit F-34)
+FUTURES_FEE_RATE     = 0.0005   # fee futures taker estándar, usada en el PnL neto (audit F-34)
 OCO_MAX_RETRIES      = 3
 
 # ── Correlación BTC ──────────────────────────────────────────────────────────

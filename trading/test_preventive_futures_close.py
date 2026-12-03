@@ -156,7 +156,7 @@ class PreventiveFuturesCloseTests(unittest.TestCase):
 
         self.assertFalse(defer)
         self.assertEqual([], state['positions'])
-        expected_pnl = (100 - 90) * 1 * (1 - config.FUTURES_FEE_RATE * 2)
+        expected_pnl = (100 - 90) * 1 - (100 + 90) * 1 * config.FUTURES_FEE_RATE
         self.assertAlmostEqual(expected_pnl, result['pnl'])
         self.assertAlmostEqual(2.0 + expected_pnl, state['total_pnl_usdt'])
         safe_log.assert_called_once_with(pos, 90.0, 'PREVENTIVE_BTC_MOMENTUM', expected_pnl)

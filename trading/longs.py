@@ -10,6 +10,7 @@ import entry_spot_recovery
 import order_idempotency
 from quantity_integrity import format_decimal_quantity, normalize_quantity_to_step
 from spot_recovery_lock import is_spot_long_recovery_pending
+import trade_pnl
 
 BINANCE = binance_client.get_default_client()
 
@@ -376,6 +377,9 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
         'symbol':            sym,
         'entry_price':       actual_price,
         'quantity':          qty_for_oco,
+        # Whole quote spent and quantity managed, for the net PnL (audit F-34).
+        'entry_cost_usdt':   cum_quote,
+        'entry_managed_qty': qty_for_oco,
         'sl':                real_sl,
         'tp':                real_tp,
         'atr':               candidate['atr'],
@@ -431,7 +435,7 @@ def manage_long(pos, state):
                         cum_quote = float(order_detail.get('cummulativeQuoteQty', 0))
                         fill_price = cum_quote / exec_qty if exec_qty else float(order_detail.get('price', 0))
                         order_type = order_detail.get('type', '')
-                        pnl = (fill_price - entry) * qty * (1 - config.BNB_FEE_RATE * 2)
+                        pnl = trade_pnl.long_net_pnl(pos, fill_price, exec_qty)
                         if 'STOP' in order_type or fill_price < entry * 0.999:
                             return 'closed_sl', fill_price, pnl
                         else:
@@ -463,7 +467,7 @@ def manage_long(pos, state):
     if elapsed_h > config.STALE_MAX_HOURS:
         _cancel_oco(sym, oco_id)
         cum_quote, fill_price = _market_sell(sym, qty)
-        pnl = (fill_price - entry) * qty * (1 - config.BNB_FEE_RATE * 2) if fill_price else 0.0
+        pnl = trade_pnl.long_net_pnl(pos, fill_price, qty) if fill_price else 0.0
         return 'closed_manual', fill_price or price_now, pnl
     
     # Stale exit por poco movimiento (<0.5% en 5h)
@@ -471,7 +475,7 @@ def manage_long(pos, state):
     if elapsed_h > config.STALE_HOURS and price_pct < config.STALE_RANGE_PCT:
         _cancel_oco(sym, oco_id)
         cum_quote, fill_price = _market_sell(sym, qty)
-        pnl = (fill_price - entry) * qty * (1 - config.BNB_FEE_RATE * 2) if fill_price else 0.0
+        pnl = trade_pnl.long_net_pnl(pos, fill_price, qty) if fill_price else 0.0
         return 'closed_manual', fill_price or price_now, pnl
 
     # Trailing stop
@@ -725,7 +729,7 @@ def _recolocar_oco(pos, state, reason=None):
                 'La posicion sigue abierta y sin OCO; se reintenta el proximo ciclo.'
             )
             return 'hold', price_now, 0
-        pnl = (fill_price - pos['entry_price']) * qty * (1 - config.BNB_FEE_RATE * 2)
+        pnl = trade_pnl.long_net_pnl(pos, fill_price, qty)
         return 'closed_sl', fill_price, pnl
 
     try:

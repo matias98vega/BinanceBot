@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import config
 import decision_timeline
 import futures_residuals
+import trade_pnl
 
 
 ZERO_TOLERANCE = futures_residuals.POSITION_ZERO_TOLERANCE
@@ -203,7 +204,7 @@ def attempt_preventive_short_close(client, pos):
             entry = float(pos.get('entry_price') or 0.0)
             executed = evidence['executed_quantity']
             fill_price = evidence['fill_price']
-            common['pnl'] = (entry - fill_price) * executed * (1 - config.FUTURES_FEE_RATE * 2)
+            common['pnl'] = trade_pnl.short_net_pnl(entry, fill_price, executed)
             return _result('CONFIRMED_PREVENTIVE_CLOSE', pos, **common)
         return _result('FLAT_UNATTRIBUTED', pos, **common)
 

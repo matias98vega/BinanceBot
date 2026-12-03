@@ -83,7 +83,7 @@ class CapabilityHistoryTests(unittest.TestCase):
         report = check_version_consistency.validate(trades_path='/missing', commit_checker=lambda commit: True)
         self.assertTrue(report['feature_schema_independent'])
         self.assertIsNone(report['deployed_model_version'])
-        self.assertEqual('v1.15-long-entry-pause', version_history.current_version())
+        self.assertEqual('v1.16-net-pnl-accounting', version_history.current_version())
 
     def test_partial_spot_quantity_safety_references_behavior_commit(self):
         capability = next(
@@ -224,6 +224,16 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertTrue(capability['behavioral'])
         self.assertEqual(('v1.15-long-entry-pause',), capability['bot_versions'])
         self.assertEqual('3384b09b969d5163f3a90733e4d12c26882934dd', capability['introduced_by_commit'])
+
+    def test_net_pnl_accounting_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'net-pnl-accounting-v1'
+        )
+        self.assertEqual('IMPLEMENTED', capability['status'])
+        self.assertTrue(capability['behavioral'])
+        self.assertEqual(('v1.16-net-pnl-accounting',), capability['bot_versions'])
+        self.assertEqual('e1b775df925e5b5a831f62b803500fb70706883b', capability['introduced_by_commit'])
 
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'

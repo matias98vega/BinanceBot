@@ -58,6 +58,7 @@ def safe_log_close(pos, exit_price, exit_reason, pnl, analytics):
             exit_reason=exit_reason,
             pnl_usdt=pnl,
             bot_version=pos.get('bot_version'),
+            dry_run=bool(pos.get('dry_run')) or None,
         )
     except Exception:
         pass
