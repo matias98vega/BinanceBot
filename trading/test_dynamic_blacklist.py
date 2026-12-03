@@ -47,9 +47,17 @@ class DynamicBlacklistWriteTests(unittest.TestCase):
     def test_existing_file_mode_is_kept(self):
         with open(self.path, 'w', encoding='utf-8') as handle:
             json.dump({'symbols': [], 'log': []}, handle)
-        os.chmod(self.path, 0o644)
+        os.chmod(self.path, 0o640)  # differs from the 0o644 fallback and the 0o600 default
         market._persist_blacklist('AAAUSDT', 'fixture')
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o640)
+
+    def test_dangling_release_symlink_still_persists(self):
+        shared = os.path.join(os.path.dirname(self.path), 'shared.json')
+        os.symlink(shared, self.path)  # target missing
+        market._persist_blacklist('AAAUSDT', 'fixture')
+        self.assertTrue(os.path.islink(self.path))
+        with open(shared, encoding='utf-8') as handle:
+            self.assertEqual(json.load(handle)['symbols'], ['AAAUSDT'])
 
 
 if __name__ == '__main__':

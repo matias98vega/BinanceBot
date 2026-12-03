@@ -203,8 +203,9 @@ class ResidualStatusTestGuardTests(unittest.TestCase):
         real = residuals._PRODUCTION_STATUS_FILE
         existed = os.path.exists(real)
         before = os.stat(real).st_mtime_ns if existed else None
-        with patch('builtins.open', side_effect=AssertionError('write attempted')):
+        with patch('builtins.open') as opened:
             residuals._save({'x': 1})
+        opened.assert_not_called()
         self.assertEqual(os.path.exists(real), existed)
         if existed:
             self.assertEqual(os.stat(real).st_mtime_ns, before)
@@ -215,12 +216,13 @@ class ResidualStatusTestGuardTests(unittest.TestCase):
         import utils
         self.assertTrue(offline_guard.production_write_blocked(
             futures_reconciliation.DEFAULT_STATUS_FILE, futures_reconciliation._PRODUCTION_STATUS_FILE))
-        with patch('builtins.open', side_effect=AssertionError('write attempted')):
+        with patch('builtins.open') as opened:
             futures_reconciliation._write_json(futures_reconciliation._PRODUCTION_STATUS_FILE, {'x': 1})
             with patch.object(utils.config, 'TRADES_LOG', utils._PRODUCTION_TRADES_LOG), \
                  patch.object(utils.config, 'ANALYSIS_LOG', utils._PRODUCTION_ANALYSIS_LOG):
                 utils.log_trade(1, 'BTCUSDT', 'long', 'WIN', 1.0, 11.0)
                 utils.log_analysis('long', None, {'MERCADO': 'fixture'})
+        opened.assert_not_called()
 
     def test_production_write_guard_needs_a_test_process(self):
         import offline_guard

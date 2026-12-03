@@ -28,8 +28,8 @@ def _http_error(body):
 
 class TradeHardeningTests(unittest.TestCase):
     def setUp(self):
-        # Protective OCO lookups poll with real sleeps (F-13): mock them.
-        _p = patch('order_idempotency.time.sleep')
+        # Protective OCO lookups poll with real waits (F-13): mock only those.
+        _p = patch('order_idempotency._sleep')
         _p.start()
         self.addCleanup(_p.stop)
 

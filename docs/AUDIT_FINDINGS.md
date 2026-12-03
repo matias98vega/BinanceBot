@@ -499,7 +499,10 @@ decodificado (`â”€â”€`, `âœ…`), por ejemplo en `cycle_runner.py` y
 
 **Resolución.** se repararon 51 líneas de `orchestration/cycle_runner.py` y 2 de
 `bot.py` (comentarios y mensajes de consola), y se quitó el BOM de `bot.py`.
-No cambia ninguna decisión; solo el texto de consola.
+No cambia ninguna decisión. Además del texto de consola, cambia el motivo
+por defecto de rechazo que se guarda en el timeline: `sin candidatos vÃ¡lidos`
+pasa a `sin candidatos válidos` desde este deploy (agrupar ambos al analizar
+motivos).
 
 
 ## F-18 — `blacklist_dynamic.json` versionado y escritura no atómica
@@ -778,7 +781,8 @@ el contenedor de desarrollo (se borró y el test ahora lo mockea).
 escriba un archivo runtime real (ruta capturada al importar, antes de que los
 tests la redirijan a temporales). Lo usan `residuals._save`,
 `futures_reconciliation._write_json`, `utils.log_trade` y
-`utils.log_analysis`: la suite completa escribía además
+`utils.log_analysis` y el log de cierres preventivos del ciclo (rutas reales
+fijadas en `config` al importarlo): la suite completa escribía además
 `futures_reconciliation_status.json` y `trades_log.txt` reales. Verificado:
 tras correr la suite no cambia ningún archivo fuera de temporales.
 

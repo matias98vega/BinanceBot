@@ -827,8 +827,8 @@ def rearm_telegram_alert_event(event_key):
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
 # Real log paths, captured before tests patch config (audit F-27).
-_PRODUCTION_TRADES_LOG = os.path.abspath(config.TRADES_LOG)
-_PRODUCTION_ANALYSIS_LOG = os.path.abspath(config.ANALYSIS_LOG)
+_PRODUCTION_TRADES_LOG = config.PRODUCTION_TRADES_LOG
+_PRODUCTION_ANALYSIS_LOG = config.PRODUCTION_ANALYSIS_LOG
 
 
 def _test_log_write_blocked(path, production_path):

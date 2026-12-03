@@ -117,6 +117,8 @@ class CycleRunner:
 
     def _append_preventive_trade_log(self, state, pos, pnl):
         now = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())
+        if utils._test_log_write_blocked(config.TRADES_LOG, config.PRODUCTION_TRADES_LOG):
+            return  # audit F-27: test processes never write the real log
         try:
             with open(config.TRADES_LOG, encoding='utf-8') as existing_log:
                 trade_id = sum(1 for _ in existing_log) + 1
@@ -796,15 +798,16 @@ class CycleRunner:
         final_operational_state, final_reason = "IDLE_NO_SIGNAL", "NO_SIGNAL"
         if trades_opened:
             final_operational_state, final_reason = "RUNNING", "TRADE_OPENED"
-        elif drain.get("active"):
-            # A deploy waits for zero exposure: entries are paused on purpose (audit F-25).
-            final_operational_state, final_reason = "MAINTENANCE", "DEPLOY_DRAIN"
         elif gate_status == "BLOCKED_CAPACITY" or (long_count_final >= max_longs and short_count_observed >= max_shorts):
             final_operational_state, final_reason = "BLOCKED_CAPACITY", "CAPACITY"
         elif gate_status in {"BLOCKED_RECONCILIATION_PENDING", "BLOCKED_ORPHAN_POSITION", "BLOCKED_POSITION_MISMATCH"}:
             final_operational_state, final_reason = "BLOCKED_RECONCILIATION", gate_status
         elif gate_status == "BLOCKED_EXCHANGE_STATE_UNKNOWN":
             final_operational_state, final_reason = "BLOCKED_EXCHANGE_UNKNOWN", gate_status
+        elif drain.get("active"):
+            # A deploy waits for zero exposure: entries are paused on purpose (audit F-25).
+            # Reconciliation/exchange blocks above stay visible: they keep the drain from ending.
+            final_operational_state, final_reason = "MAINTENANCE", "DEPLOY_DRAIN"
         completed_epoch = time.time()
         completed_at = datetime.fromtimestamp(completed_epoch, timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         transition_event = operational_state.transition(final_operational_state, final_reason, cycle_id=cycle_id, evidence={"gate_status": gate_status, "positions": positions_after}, blocking_new_entries=final_operational_state.startswith("BLOCKED") or final_reason == "DEPLOY_DRAIN")

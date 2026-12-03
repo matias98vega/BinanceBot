@@ -5,7 +5,7 @@
 - Test processes never write real runtime files: residual and Futures reconciliation status, `trades_log.txt` and `analysis_log.txt` (F-27).
 - The dynamic blacklist is written atomically through the release symlink (F-18).
 - A cycle paused by a pending deploy reports `MAINTENANCE`/`DEPLOY_DRAIN` instead of `IDLE_NO_SIGNAL`, visible in Telegram Diagnóstico (F-25).
-- Mojibake repaired in `cycle_runner.py` and `bot.py`, BOM removed (F-17); README, VERSION_HISTORY and ROADMAP point to `VERSION` instead of stale versions (F-16).
+- Mojibake repaired in `cycle_runner.py` and `bot.py`, BOM removed (F-17); the default rejection reason stored in the timeline changes from `sin candidatos vÃ¡lidos` to `sin candidatos válidos`; README, VERSION_HISTORY and ROADMAP point to `VERSION` instead of stale versions (F-16).
 
 # 2026-12-03 — Protective order idempotency v1.11
 
