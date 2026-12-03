@@ -22,6 +22,8 @@ estimate, while its coins remain in Spot.
 import json
 import logging
 import os
+import time
+import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import capital_ledger
@@ -34,6 +36,13 @@ _PRODUCTION_STATUS_FILE = DEFAULT_STATUS_FILE
 STATUS_RECONCILED = 'RECONCILED'
 STATUS_AMBIGUOUS = 'AMBIGUOUS'
 STATUS_MISMATCH = 'MISMATCH'
+STATUS_COVERED = 'COVERED_BY_HISTORICAL_ADJUSTMENT'
+
+# Reference of the one-off adjustment (record_historical_pnl_adjustment.py): it
+# already absorbs the real result of every trade closed before it.
+HISTORICAL_ADJUSTMENT_REFERENCE = 'historical-pnl-adjustment-pre-v1.16'
+MAX_WINDOW = timedelta(days=7)
+TIME_BUDGET_SECONDS = 20.0
 
 OPEN_MARGIN = timedelta(seconds=120)
 CLOSE_MARGIN = timedelta(seconds=60)
@@ -126,6 +135,12 @@ def _booked_estimates(ledger_file):
             base = _base_id(ref[len('trade-close:'):])
             booked[base] = booked.get(base, 0.0) + _float(row.get('amount'))
     return booked
+
+
+def _historical_adjustment_time(ledger_file):
+    rows = capital_ledger._matching_reference(ledger_file, HISTORICAL_ADJUSTMENT_REFERENCE)
+    times = [t for t in (_parse(r.get('timestamp')) for r in rows) if t]
+    return min(times) if times else None
 
 
 def _window(trade):
@@ -262,7 +277,14 @@ def pending(trades_file=None, ledger_file=None, status_file=None, now=None):
     return out, trades
 
 
-def run(client, trades_file=None, ledger_file=None, status_file=None, now=None, max_trades=MAX_PER_RUN):
+def _client_error(exc):
+    """HTTP 4xx other than 429: the request will never succeed."""
+    code = getattr(exc, 'code', None)
+    return isinstance(exc, urllib.error.HTTPError) and isinstance(code, int) and 400 <= code < 500 and code != 429
+
+
+def run(client, trades_file=None, ledger_file=None, status_file=None, now=None, max_trades=MAX_PER_RUN,
+        time_budget=TIME_BUDGET_SECONDS, clock=time.monotonic):
     """Reconcile up to ``max_trades`` trades. Returns the records written."""
     ledger_file = ledger_file or capital_ledger.DEFAULT_LEDGER_FILE
     status_file = status_file or DEFAULT_STATUS_FILE
@@ -273,21 +295,34 @@ def run(client, trades_file=None, ledger_file=None, status_file=None, now=None, 
     items, trades = pending(trades_file, ledger_file, status_file, now)
     if not items:
         return []
-    prices = _prices(client)
+    adjusted_at = _historical_adjustment_time(ledger_file)
+    prices = None
     written = []
+    started = clock()
     for trade, estimate in items[:max_trades]:
+        if clock() - started > time_budget:
+            break
         record = {'trade_id': trade['trade_id'], 'symbol': trade['symbol'], 'side': trade['side'],
                   'opened_at': _iso(trade['opened_at']), 'closed_at': _iso(trade['closed_at']),
                   'estimated_pnl': round(estimate, 8), 'reconciled_at': _iso(now)}
-        if _overlaps(trade, trades):
+        if adjusted_at and trade['closed_at'] <= adjusted_at:
+            record.update(status=STATUS_COVERED, reason='closed before the historical PnL adjustment')
+        elif _overlaps(trade, trades):
             record.update(status=STATUS_AMBIGUOUS, reason='another trade of the symbol overlaps the window')
+        elif trade['closed_at'] - trade['opened_at'] > MAX_WINDOW:
+            record.update(status=STATUS_MISMATCH, reason='window_too_long')
         else:
+            if prices is None:
+                prices = _prices(client)
             try:
                 fetch = _long_fills if trade['side'] == 'LONG' else _short_fills
                 result, reason = fetch(client, trade, prices)
             except Exception as exc:
-                logging.warning('fee reconciliation fetch failed trade=%s error=%s', trade['trade_id'], type(exc).__name__)
-                continue  # transient: retry next cycle
+                if not _client_error(exc):
+                    logging.warning('fee reconciliation fetch failed trade=%s error=%s',
+                                    trade['trade_id'], type(exc).__name__)
+                    continue  # transient: retry next cycle
+                result, reason = None, f'http_{exc.code}'
             if result is None:
                 record.update(status=STATUS_MISMATCH, reason=reason)
             else:

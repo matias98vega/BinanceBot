@@ -880,16 +880,20 @@ class CycleRunner:
         if not any(is_spot_long_recovery_pending(pos) for pos in state.get('positions', [])):
             self.maybe_clean_dust(state)
 
+        utils.save_state(state)
+
         # ── Conciliación de comisiones reales (solo lectura en Binance; no toca el estado) ──
+        # Después de guardar el estado y con presupuesto de tiempo propio.
         if not getattr(config, 'DRY_RUN', False):
             try:
                 for rec in fee_reconciliation.run(self.binance):
-                    self.out(f"🧾 Conciliado {rec['trade_id']}: {rec['status']} "
-                             f"estimado {rec['estimated_pnl']:+.4f} real {rec.get('exchange_pnl', 0.0):+.4f}")
+                    if rec['status'] == fee_reconciliation.STATUS_RECONCILED:
+                        detail = f"estimado {rec['estimated_pnl']:+.4f} real {rec['exchange_pnl']:+.4f}"
+                    else:
+                        detail = rec.get('reason', '')
+                    self.out(f"🧾 Conciliado {rec['trade_id']}: {rec['status']} {detail}")
             except Exception as e:
                 logging.warning('fee reconciliation skipped: %s', type(e).__name__)
-
-        utils.save_state(state)
 
 
         # ── Helpers internos ──────────────────────────────────────────────────────────

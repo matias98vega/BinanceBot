@@ -1103,9 +1103,12 @@ no pagadas en la moneda; en SHORT, `realizedPnl` − comisiones. Escribe una lí
 por trade en `data/history/fee_reconciliation.jsonl` y registra en el ledger,
 una sola vez, la diferencia real − estimado como `realized_pnl`
 (`fee-reconcile:<id>`). Si otro trade del mismo símbolo se superpone en la
-ventana queda `AMBIGUOUS`, y si las cantidades no cuadran queda `MISMATCH`; en
-los dos casos no registra nada. Un error de red se reintenta en el ciclo
-siguiente. No toca `trades.jsonl`, el estado ni el PnL diario que usa el límite
+ventana queda `AMBIGUOUS`; si las cantidades no cuadran, el trade duró más de 7
+días o Binance rechaza la consulta (4xx) queda `MISMATCH`; en esos casos no
+registra nada. Los trades cerrados antes del ajuste histórico quedan
+`COVERED_BY_HISTORICAL_ADJUSTMENT`, porque ese ajuste ya absorbe su resultado
+real. Un error de red, 429 o 5xx se reintenta en el ciclo siguiente. Corre
+después de guardar el estado y con un presupuesto de 20 segundos por ciclo. No toca `trades.jsonl`, el estado ni el PnL diario que usa el límite
 de pérdida, así que no cambia decisiones de trading y no requiere nueva
 `bot_version`. La página Capital muestra los trades conciliados, el PnL estimado
 contra el real y las comisiones reales. Aproximaciones: la comisión en BNB se

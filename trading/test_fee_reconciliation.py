@@ -161,6 +161,45 @@ class ReconciliationTests(unittest.TestCase):
             self._trade(f'short_S{i}_1', 'SHORT', f'S{i}USDT', 1.0, OPEN, CLOSE, 0.0)
         self.assertEqual(2, len(self._run(_Client(), max_trades=2)))
 
+    def test_trades_before_historical_adjustment_are_covered(self):
+        self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, OPEN, CLOSE, 8.6)
+        capital_ledger.record_movement(capital_ledger.TYPE_REALIZED_PNL, -19.6, source='operator',
+                                       reference_id=fr.HISTORICAL_ADJUSTMENT_REFERENCE,
+                                       timestamp=_iso(CLOSE + timedelta(minutes=5)), ledger_file=self.ledger)
+        client = _Client(spot=self._long_fills())
+        rec = self._run(client)[0]
+        self.assertEqual(fr.STATUS_COVERED, rec['status'])
+        self.assertEqual([], client.spot_calls)
+        self.assertNotIn('fee-reconcile:long_SOL_1', self._ledger_refs())
+        import record_historical_pnl_adjustment
+        self.assertEqual(record_historical_pnl_adjustment.REFERENCE_ID, fr.HISTORICAL_ADJUSTMENT_REFERENCE)
+
+    def test_client_error_is_final_not_retried(self):
+        import io
+        import urllib.error
+
+        class _Bad(_Client):
+            def my_trades(self, params):
+                raise urllib.error.HTTPError('u', 400, 'bad symbol', {}, io.BytesIO(b''))
+        self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, OPEN, CLOSE, 8.6)
+        rec = self._run(_Bad())[0]
+        self.assertEqual('MISMATCH', rec['status'])
+        self.assertEqual('http_400', rec['reason'])
+
+    def test_long_window_is_not_fetched(self):
+        self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, NOW - timedelta(days=9), CLOSE, 8.6)
+        client = _Client(spot=self._long_fills())
+        rec = self._run(client)[0]
+        self.assertEqual('window_too_long', rec['reason'])
+        self.assertEqual([], client.spot_calls)
+
+    def test_time_budget_stops_the_run(self):
+        for i in range(3):
+            self._trade(f'short_S{i}_1', 'SHORT', f'S{i}USDT', 1.0, OPEN, CLOSE, 0.0)
+        ticks = iter([0.0, 0.0, 100.0, 100.0])
+        records = self._run(_Client(), time_budget=20.0, clock=lambda: next(ticks))
+        self.assertEqual(1, len(records))
+
     def test_summary(self):
         self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, OPEN, CLOSE, 8.6)
         self._run(_Client(spot=self._long_fills()))
