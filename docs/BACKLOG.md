@@ -6,9 +6,6 @@ Este backlog agrupa trabajo pendiente. No implica autorizacion para modificar es
 
 | Item | Prioridad | Complejidad | Impacto esperado |
 |---|---|---:|---|
-| Auditar cierre preventivo BTC para confirmar orden real antes de remover posicion | Alta | Media | Evitar que el estado local marque cerrada una posicion que sigue abierta |
-| Revisar usos legacy de `oco_id` vs `oco_order_list_id` | Alta | Baja | Reducir fallos de cancelacion/proteccion Long Spot |
-| Reconciliar `state.json` contra exchange antes de operar | Alta | Alta | Detectar posiciones huerfanas o cierres externos |
 | Revisar comportamiento con balances dust no vendibles | Media | Media | Evitar ruido de recovery pendiente imposible de vender |
 
 ## Hardening
@@ -19,8 +16,6 @@ Este backlog agrupa trabajo pendiente. No implica autorizacion para modificar es
 | Implementar modo write auditable en `repair_data_quality.py` con backup/checksum | Alta | Alta | Sanear deuda historica sin perder trazabilidad |
 | Revisar plan dry-run `trade-gap` para `short_WLDUSDT_1782763085` en VPS antes de cualquier reparacion | Alta | Media | Resolver deuda historica sin fabricar eventos de apertura |
 | Ampliar cobertura de Decision Timeline | Media | Media | Registrar filtros finos y motivos adicionales sin depender de journalctl |
-| Implementar FakeBinanceClient | Alta | Media | Tests mas confiables sin patching disperso |
-| Implementar ReplayBinanceClient | Media | Alta | Reproducir sesiones historicas sin tocar Binance |
 | Implementar PaperBinanceClient | Media | Alta | Simular ordenes sin riesgo operativo |
 | Implementar ShadowBinanceClient | Media | Alta | Comparar comportamiento alternativo sin afectar live |
 | Retirar o migrar `auto_loop.py` legacy | Media | Alta | Eliminar stack Binance standalone fuera del bot modular |
@@ -104,8 +99,6 @@ Este backlog agrupa trabajo pendiente. No implica autorizacion para modificar es
 
 | Item | Prioridad | Complejidad | Impacto esperado |
 |---|---|---:|---|
-| Tests de cierre preventivo BTC | Alta | Media | Cubrir flujo de riesgo critico |
-| Tests de state-vs-exchange reconciliation | Alta | Alta | Evitar operar sobre estado falso |
 | Tests de Telegram pages | Media | Media | Evitar regresiones UX |
 | Tests dashboard APIs | Media | Baja | Mantener contrato read-only |
 | Tests de rotacion JSONL | Media | Baja | Evitar crecimiento sin control |
@@ -126,3 +119,18 @@ Este backlog agrupa trabajo pendiente. No implica autorizacion para modificar es
 | Extraer orquestacion de entradas de `cycle_runner.py` | Media | Alta | Separar seleccion/apertura de la coordinacion del ciclo |
 | Abstraer persistencia de estado | Media | Media | Migraciones mas seguras |
 | Unificar nombres de campos de posicion | Alta | Media | Menos bugs por claves inconsistentes |
+
+## Hecho (verificado 2026-12-03)
+
+Ítems que figuraban arriba y ya están implementados en el código. Se retiraron
+de las tablas activas para que el backlog refleje solo trabajo pendiente.
+
+| Item | Evidencia |
+|---|---|
+| Auditar cierre preventivo BTC para confirmar orden real antes de remover posicion | `preventive_spot_close.attempt_preventive_long_spot_close` y `preventive_futures_close.attempt_preventive_short_close` solo piden borrar el estado local con `confirmed_close` (fill atribuible del exchange); tests en `test_preventive_spot_close.py` y `test_preventive_futures_close.py` |
+| Revisar usos legacy de `oco_id` vs `oco_order_list_id` | El flujo usa solo `oco_order_list_id`; un `oco_id` legacy sin id canónico no se trata como protección válida y devuelve `LEGACY_OCO_IDENTIFIER` (`preventive_spot_close.py`, `version_history.py`) |
+| Reconciliar `state.json` contra exchange antes de operar | Spot: `CycleRunner.run` llama a `audit_orphans` (que primero corre `reconcile_stale_spot_positions`) antes de gestionar posiciones y abrir entradas. Futures: `futures_reconciliation` corre al final del ciclo, después de las entradas, y una posición sin protección deja `futures_entries_blocked`, que bloquea los SHORT desde el ciclo siguiente (ver también F-05, F-29 y F-30 en `AUDIT_FINDINGS.md`) |
+| Implementar FakeBinanceClient | `trading/testing/fake_binance_client.py` y `fake_exchange_state.py`; tests en `test_fake_binance_client.py` |
+| Implementar ReplayBinanceClient | `trading/testing/replay_client.py` (`ReplayClient`), tapes y fixtures sanitizados en `trading/testing/`; tests en `test_replay_client.py` y `test_replay_end_to_end.py` |
+| Tests de cierre preventivo BTC | `test_preventive_spot_close.py`, `test_preventive_futures_close.py` |
+| Tests de state-vs-exchange reconciliation | `test_spot_position_reconciliation.py`, `test_futures_reconciliation.py`, `test_residuals_reconciliation.py` |
