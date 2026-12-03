@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation, ROUND_DOWN
 import config
 import decision_timeline
 import longs
+import order_idempotency
 import residuals
 from quantity_integrity import format_decimal_quantity
 from spot_recovery_lock import is_spot_long_recovery_pending
@@ -292,7 +293,7 @@ def _restore_protection(client, pos, symbol, quantity, price, filters, residual_
             pass
         return {'restored': False, 'unprotectable': True, 'payload_check': payload_check}
     try:
-        response = client.create_oco(params)
+        response = order_idempotency.place_protective_oco(client, params, tag='v', prefer_create_oco=True)
     except Exception as exc:
         return {'restored': False, 'error': _error_text(exc)}
     list_id = response.get('orderListId') if isinstance(response, dict) else None

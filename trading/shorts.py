@@ -488,12 +488,16 @@ def manage_short(pos, state):
             # activo. El Guardian verifica la posición real vía positionRisk igualmente.
             pass
 
+    if not sl_order_id and price_now < sl:
+        # Price is back on the safe side of the SL: the next failure alerts again (F-21).
+        utils.rearm_telegram_alert_event(_close_alert_key(pos))
+
     if not sl_order_id and price_now >= sl:
         # Guardian software: SL nativo no existe o fue cancelado
         if pos.get('dry_run'):
             pnl = (pos['entry_price'] - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
             return 'closed_sl', price_now, pnl
-        status, pnl = _close_short_market(sym, qty, entry, price_now)
+        status, pnl = _close_short_market(sym, qty, entry, price_now, pos=pos)
         if status != futures_close.CLOSED:
             return _close_not_confirmed(pos, price_now, status, 'software_sl')
         _cancel_short_protections(pos)
@@ -511,7 +515,7 @@ def manage_short(pos, state):
     # Stale exit por tiempo máximo (12h) — aunque esté en profit
     elapsed_h  = (time.time() - pos.get('entry_time', time.time())) / 3600
     if elapsed_h > config.STALE_MAX_HOURS:
-        status, pnl = _close_short_market(sym, qty, entry, price_now)
+        status, pnl = _close_short_market(sym, qty, entry, price_now, pos=pos)
         if status != futures_close.CLOSED:
             return _close_not_confirmed(pos, price_now, status, 'stale_max_hours')
         _cancel_short_protections(pos)
@@ -528,7 +532,7 @@ def manage_short(pos, state):
     # Stale exit por poco movimiento (<0.5% en 5h)
     price_pct  = abs(price_now - entry) / entry * 100
     if elapsed_h > config.STALE_HOURS and price_pct < config.STALE_RANGE_PCT:
-        status, pnl = _close_short_market(sym, qty, entry, price_now)
+        status, pnl = _close_short_market(sym, qty, entry, price_now, pos=pos)
         if status != futures_close.CLOSED:
             return _close_not_confirmed(pos, price_now, status, 'stale_range')
         _cancel_short_protections(pos)
@@ -603,28 +607,8 @@ def _update_native_sl(symbol, order_id, new_sl_price, qty):
 
 
 def _short_position_amount(symbol):
-    """Return the open SHORT size for symbol, or None when the read is not usable.
-
-    None covers request errors, empty responses and responses without a row for
-    the symbol; 0.0 is returned only when such a row exists and holds no short.
-    """
-    try:
-        rows = BINANCE.fut_signed('GET', '/fapi/v2/positionRisk', {'symbol': symbol})
-    except Exception:
-        return None
-    if not isinstance(rows, list):
-        return None
-    amounts = []
-    for row in rows:
-        if not isinstance(row, dict) or row.get('symbol') not in (None, symbol):
-            continue
-        try:
-            amounts.append(float(row.get('positionAmt')))
-        except (TypeError, ValueError):
-            return None
-    if not amounts:
-        return None
-    return max((abs(a) for a in amounts if a < 0), default=0.0)
+    """Return the open SHORT size for symbol, or None when the read is not usable."""
+    return futures_close.short_amount(BINANCE, symbol)
 
 
 def _short_position_confirmed_flat(symbol):
@@ -636,16 +620,47 @@ def _short_position_confirmed_flat(symbol):
     return _short_position_amount(symbol) == 0.0
 
 
-def _close_short_market(symbol, qty, entry, price_now):
+def _close_alert_key(pos):
+    return f'short_close:{pos.get("id") or pos.get("symbol")}'
+
+
+def _kind_key(event_key, kind):
+    """An unconfirmed (maybe partially filled) close gets its own episode."""
+    if event_key and kind == 'unconfirmed':
+        return f'{event_key}:unconfirmed'
+    return event_key
+
+
+def _close_short_market(symbol, qty, entry, price_now, pos=None):
     """Close a SHORT with a confirmed reduceOnly MARKET order.
 
     Returns (status, pnl); see futures_close.close_short_market. Only 'closed'
-    may remove the position (audit F-19).
+    may remove the position (audit F-19). With ``pos``, the quantity is the
+    real SHORT size when smaller (F-22) and failure alerts are sent once per
+    episode instead of every cycle (F-21).
     """
-    return futures_close.close_short_market(
+    event_key = None
+    if pos is not None:
+        real_qty = futures_close.close_quantity(BINANCE, symbol, qty)
+        if real_qty != qty:
+            decision_timeline.record_order_event(
+                'short_quantity_resynced', symbol, 'SHORT',
+                f'SHORT {symbol}: cantidad local {qty} -> real {real_qty} antes de cerrar',
+                level='WARNING', details={'local_quantity': qty, 'real_quantity': real_qty},
+                related_trade_id=pos.get('id'),
+            )
+            pos['quantity'] = real_qty
+            qty = real_qty
+        event_key = _close_alert_key(pos)
+    status, pnl = futures_close.close_short_market(
         BINANCE, symbol, qty, entry, price_now,
-        alert=utils.send_alert, sleep=time.sleep, label='Cierre CORTO',
+        alert=lambda message, kind='': utils.send_alert(message, event_key=_kind_key(event_key, kind)),
+        sleep=time.sleep, label='Cierre CORTO',
     )
+    if status == futures_close.CLOSED and event_key:
+        for key in (event_key, _kind_key(event_key, 'unconfirmed')):
+            utils.rearm_telegram_alert_event(key)
+    return status, pnl
 
 
 def _close_not_confirmed(pos, price_now, status, reason):

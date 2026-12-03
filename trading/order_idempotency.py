@@ -141,3 +141,94 @@ def recheck_previous(lookup, client_ids):
         if status not in TERMINAL_UNFILLED:
             return UNKNOWN, order
     return ABSENT, None
+
+
+# --- Protective OCO creation (audit F-23) ---------------------------------
+#
+# A protective OCO whose response was lost may exist on the exchange. A blind
+# resend then fails (its coins are locked) and the caller used to fall into
+# emergency sells or recovery. Every OCO now carries its own
+# ``listClientOrderId``; when the create call fails for any reason the list is
+# looked up by that id first and, if it exists, used as the result.
+
+OCO_PATH = '/api/v3/order/oco'
+
+
+def protective_list_id(tag, symbol):
+    """Fresh Binance-safe listClientOrderId for one OCO placement."""
+    import uuid
+    return client_order_id(f'po{tag}'[:4], symbol, uuid.uuid4().hex, 0)
+
+
+def find_order_list(client, list_client_id, *, ambiguous=True, sleep=None, delays=(1, 2)):
+    """Order list by listClientOrderId, or None when Binance says it does not exist.
+
+    Raises when the lookup itself fails (unknown outcome). After an ambiguous
+    error the list may appear with a delay, so it is read up to len(delays)+1
+    times; after a definitive rejection one read is enough.
+    """
+    sleep = sleep or time.sleep
+    reads = (0,) + tuple(delays) if ambiguous else (0,)
+    last_error = None
+    for delay in reads:
+        if delay:
+            sleep(delay)
+        try:
+            found = client.spot_signed('GET', '/api/v3/orderList', {'origClientOrderId': list_client_id})
+        except Exception as exc:
+            if _error_code(exc) == ORDER_DOES_NOT_EXIST:
+                last_error = None
+                continue
+            last_error = exc
+            continue
+        if isinstance(found, dict) and found.get('orderListId') not in (None, ''):
+            return found
+    if last_error is not None:
+        raise last_error
+    return None
+
+
+def _duplicate_rejection(error):
+    """A 4xx saying the client id was already used: an HTTP-level resend of a
+    POST that succeeded, so the list exists even if not yet visible."""
+    text = ' '.join(str(part) for part in (
+        getattr(error, 'msg', ''), getattr(error, 'binance_body', ''), error,
+    )).lower()
+    return 'duplicate' in text or 'already used' in text
+
+
+def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_oco=False):
+    """POST a SELL OCO idempotently; returns the created (or found) order list.
+
+    ``prefer_create_oco`` keeps call sites that used ``client.create_oco``.
+    ``params`` is not mutated; the listClientOrderId sent is available as
+    ``result['listClientOrderId']``. On failure the original error is raised
+    unless the list is found on the exchange.
+    """
+    payload = dict(params)
+    payload.setdefault('listClientOrderId', protective_list_id(tag, payload.get('symbol', '')))
+    try:
+        if (prefer_create_oco and hasattr(client, 'create_oco')) or not hasattr(client, 'spot_signed'):
+            return client.create_oco(payload)
+        return client.spot_signed('POST', OCO_PATH, payload)
+    except Exception as error:
+        if not hasattr(client, 'spot_signed'):
+            raise
+        try:
+            found = find_order_list(
+                client, payload['listClientOrderId'],
+                ambiguous=is_ambiguous_post_error(error) or _duplicate_rejection(error),
+                sleep=sleep,
+            )
+        except Exception:
+            found = None
+        if found:
+            found.setdefault('listClientOrderId', payload['listClientOrderId'])
+            found['recovered_after_error'] = str(error)[:200]
+            return found
+        try:
+            # Lets callers recognise a list they sent if it shows up later.
+            error.protective_list_client_id = payload['listClientOrderId']
+        except Exception:
+            pass
+        raise

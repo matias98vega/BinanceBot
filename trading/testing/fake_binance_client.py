@@ -176,6 +176,10 @@ class FakeBinanceClient:
 
     def _create_oco(self, params):
         symbol, qty = params['symbol'].upper(), dec(params['quantity'])
+        list_client_id = params.get('listClientOrderId')
+        if list_client_id and any(g.get('listClientOrderId') == list_client_id
+                                  for g in self.state.order_lists.values()):
+            raise FakeBinanceError('Order list client order ID already used.', -2010)
         self._validate(symbol, qty)
         balance = self.state.balance(self._asset(symbol))
         if balance['free'] < qty:
@@ -191,6 +195,8 @@ class FakeBinanceClient:
             self.state.orders[oid] = order
             orders.append({'symbol': symbol, 'orderId': oid})
         self.state.order_lists[list_id] = {'orderListId': list_id, 'contingencyType': 'OCO', 'listOrderStatus': 'EXECUTING', 'orders': orders}
+        if list_client_id:
+            self.state.order_lists[list_id]['listClientOrderId'] = list_client_id
         return deepcopy(self.state.order_lists[list_id])
 
     def trigger_oco(self, order_list_id, leg='tp', fill_ratio=1):
@@ -303,6 +309,11 @@ class FakeBinanceClient:
             # Same contract as Binance: an unknown client id is -2013.
             raise FakeBinanceError('Order does not exist.', -2013)
         if (method, path) == ('GET', '/api/v3/orderList'):
+            if params.get('origClientOrderId'):
+                for group in self.state.order_lists.values():
+                    if group.get('listClientOrderId') == params['origClientOrderId']:
+                        return deepcopy(group)
+                raise FakeBinanceError('Order list does not exist.', -2013)
             list_id = int(params['orderListId'])
             if list_id not in self.state.order_lists:
                 raise FakeBinanceError('Order list does not exist.', -2013)

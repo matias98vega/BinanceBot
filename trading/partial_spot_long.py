@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError
 
 import config
+import order_idempotency
 import residuals
 import utils
 from spot_recovery_lock import is_spot_long_recovery_pending
@@ -122,9 +123,8 @@ def _get_order(client, params):
 
 
 def _create_oco(client, params):
-    if hasattr(client, 'create_oco'):
-        return client.create_oco(params)
-    return client.spot_signed('POST', '/api/v3/order/oco', params)
+    # Idempotent by listClientOrderId (audit F-23).
+    return order_idempotency.place_protective_oco(client, params, tag='p', prefer_create_oco=True)
 
 
 def _validate_oco_snapshot(client, pos, symbol, managed_quantity, step, open_orders):

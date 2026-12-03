@@ -1,3 +1,13 @@
+# 2026-12-03 — Protective order idempotency v1.11
+
+- New runtime `v1.11-protective-order-idempotency`; existing trades retain their opening version.
+- Behavioral capability `protective-order-idempotency-v1` is anchored to commit `74d85cfe9097f13c417baac37ce8770030040136`.
+- Every protective OCO carries its own `listClientOrderId`; after any create error the list is looked up by that id and reused when it exists, so a lost response no longer ends in an emergency sell or `recovery_pending` (audit F-23). A LONG entry also adopts its own `EXECUTING` OCO before any emergency exit.
+- SHORT closes (cycle and Guardian) re-read `positionRisk` and use the real size when it is smaller than the local quantity (F-22).
+- Close failure alerts use a stable `event_key` per position and are re-armed when the close is confirmed or the price recovers (F-21).
+- Guardian cleanup after a native STOP_MARKET books the order's real fill (F-15).
+- v1.10 was deployed on 2026-12-03 (release `61a9880`).
+
 # 2026-12-03 — Deploy data validation no longer holds history in memory
 
 - Tooling only, no runtime change (`bot_version` unchanged; the audit report is byte-identical): `audit_data_quality.py` validates history JSONL files line by line and keeps records only for `trades`, `features` and `capital_ledger`, which later checks need.

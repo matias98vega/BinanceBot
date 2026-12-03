@@ -121,6 +121,8 @@ class TradeHardeningTests(unittest.TestCase):
         spot_signed.side_effect = [
             {'executedQty': '10.0', 'cummulativeQuoteQty': '10.0'},
             _http_error('{"code":-2010,"msg":"Account has insufficient balance for requested action."}'),
+            # F-23: the failed OCO is looked up by listClientOrderId first.
+            _http_error('{"code":-2013,"msg":"Order list does not exist."}'),
             {'orderListId': 123, 'orders': [{'orderId': 456}]},
         ]
         candidate = {'symbol': 'XRPUSDT', 'sl': 0.9, 'tp': 1.1, 'atr': 0.01}
@@ -131,7 +133,8 @@ class TradeHardeningTests(unittest.TestCase):
         self.assertEqual(pos['quantity'], 9.4)
         self.assertEqual(pos['oco_order_list_id'], '123')
         first_oco_params = spot_signed.call_args_list[1].args[2]
-        retry_oco_params = spot_signed.call_args_list[2].args[2]
+        self.assertEqual(spot_signed.call_args_list[2].args[1], '/api/v3/orderList')
+        retry_oco_params = spot_signed.call_args_list[3].args[2]
         self.assertEqual(first_oco_params['quantity'], '9.5')
         self.assertEqual(retry_oco_params['quantity'], '9.4')
 

@@ -5,6 +5,7 @@ import time
 from decimal import Decimal
 
 import config
+import order_idempotency
 import decision_timeline
 import futures_residuals
 import rebalance
@@ -225,7 +226,7 @@ def recolocar_oco_long(pos, sym, qty_total, step, price, tp, entry, binance, out
         if qty * decimal_value(price) < decimal_value(filters.get('min_notional', 5.0)):
             utils.send_alert(f'🚨 {sym}: no pude recolocar OCO (qty insuficiente). Revisión manual requerida.')
             return
-        oco = binance.spot_signed('POST', '/api/v3/order/oco', oco_params)
+        oco = order_idempotency.place_protective_oco(binance, oco_params, tag='r')
         pos['oco_order_list_id'] = str(oco.get('orderListId', ''))
         pos['oco_order_ids'] = [str(o['orderId']) for o in oco.get('orders', [])]
         pos['quantity'] = float(qty)

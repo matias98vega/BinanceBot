@@ -5,6 +5,7 @@ import logging
 import time
 
 import config
+import order_idempotency
 import decision_timeline
 import residuals
 import utils
@@ -252,7 +253,7 @@ def audit_orphans(state, binance, out_fn, safe_log_open_fn):
                     raise ValueError(f'precios inválidos: sl={sl} cur={cur} tp={tp} qty={qty}')
 
                 utils.send_alert(msg)
-                oco = binance.spot_signed('POST', '/api/v3/order/oco', oco_params)
+                oco = order_idempotency.place_protective_oco(binance, oco_params, tag='a')
                 oco_id = str(oco.get('orderListId', ''))
 
                 state['positions'].append({

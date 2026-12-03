@@ -23,6 +23,60 @@ def short_pnl(entry, fill, qty):
     return (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
 
 
+def short_amount(client, symbol):
+    """Open SHORT size for symbol from positionRisk, or None when unusable.
+
+    0.0 only when a row for the symbol exists and holds no short.
+    """
+    try:
+        rows = client.fut_signed('GET', '/fapi/v2/positionRisk', {'symbol': symbol})
+    except Exception:
+        return None
+    if not isinstance(rows, list):
+        return None
+    amounts = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get('symbol') not in (None, symbol):
+            continue
+        try:
+            amounts.append(float(row.get('positionAmt')))
+        except (TypeError, ValueError):
+            return None
+    if not amounts:
+        return None
+    return max((abs(a) for a in amounts if a < 0), default=0.0)
+
+
+def close_quantity(client, symbol, local_qty):
+    """Quantity to close: the real SHORT size when it is smaller (audit F-22).
+
+    After a partially executed close the local quantity overstates the
+    position; resending it would only be clipped by reduceOnly. A larger real
+    size is never used: the excess is not this position's to close.
+    """
+    amount = short_amount(client, symbol)
+    if amount is not None and 0 < amount < float(local_qty) * (1 - 1e-9):
+        return amount
+    return local_qty
+
+
+def stop_order_fill(client, symbol, order_id):
+    """(avg_price, executed_qty) of a FILLED native stop order, or None (audit F-15)."""
+    if order_id in (None, ''):
+        return None
+    try:
+        details = client.fut_signed('GET', '/fapi/v1/order', {'symbol': symbol, 'orderId': int(order_id)})
+        if str(details.get('status') or '').upper() != 'FILLED':
+            return None
+        fill = float(details.get('avgPrice') or 0)
+        executed = float(details.get('executedQty') or 0)
+    except Exception:
+        return None
+    if fill <= 0 or executed <= 0:
+        return None
+    return fill, executed
+
+
 def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sleep=None,
                        label='Cierre CORTO'):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
@@ -37,11 +91,16 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
     """
     sleep = sleep or time.sleep
 
-    def _alert(message):
+    def _alert(message, kind):
+        # ``kind`` (not_sent, not_filled, unconfirmed) lets callers key alerts
+        # per failure kind, so a worse state is not hidden (audit F-21).
         if alert is None:
             return
         try:
-            alert(message)
+            try:
+                alert(message, kind)
+            except TypeError:
+                alert(message)
         except Exception:
             pass
 
@@ -51,7 +110,7 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
             'quantity': str(qty), 'reduceOnly': 'true',
         })
     except Exception as exc:
-        _alert(f'🚨 {label} {symbol} no enviado: {exc}')
+        _alert(f'🚨 {label} {symbol} no enviado: {exc}', 'not_sent')
         return FAILED, None
     order_id = order.get('orderId') if isinstance(order, dict) else None
 
@@ -78,11 +137,12 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
                 fill = price_now
             return CLOSED, short_pnl(entry, fill, executed)
         if last_status in TERMINAL_UNFILLED and executed <= 0:
-            _alert(f'🚨 {label} {symbol} no ejecutado (status {last_status})')
+            _alert(f'🚨 {label} {symbol} no ejecutado (status {last_status})', 'not_filled')
             return FAILED, None
     _alert(
         f'🚨 {label} {symbol} sin confirmar (status {last_status or "desconocido"}); '
-        'posición conservada hasta reconciliar'
+        'posición conservada hasta reconciliar',
+        'unconfirmed',
     )
     return UNCONFIRMED, None
 
