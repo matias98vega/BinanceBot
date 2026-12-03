@@ -48,16 +48,30 @@ def _error_code(error):
     return getattr(error, 'code', None)
 
 
-def is_ambiguous_post_error(error):
-    """True when a POST error leaves open whether Binance executed the order.
+def _http_status(error):
+    for attr in ('status', 'code'):
+        value = getattr(error, attr, None)
+        if isinstance(error, urllib.error.HTTPError) and attr == 'code':
+            value = error.code
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 100 <= value <= 599:
+            return value
+    return None
 
-    Transport errors (timeouts, resets, URL errors) and HTTP 5xx are ambiguous.
-    A 4xx with a Binance error code (including 429/418 rate limits) means the
-    request was rejected before execution.
+
+def is_ambiguous_post_error(error):
+    """True unless the error proves Binance rejected the POST before executing.
+
+    Only an HTTP 4xx answer (a Binance rejection, including 429/418 rate
+    limits) is definitive. Timeouts, resets, 5xx, truncated or unreadable
+    bodies and any unexpected exception leave open whether the order was
+    executed, so they must be resolved by client id before anything is resent.
     """
-    if isinstance(error, urllib.error.HTTPError):
-        return int(getattr(error, 'code', 0) or 0) >= 500
-    return isinstance(error, (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError))
+    status = _http_status(error)
+    return not (status is not None and 400 <= status < 500)
 
 
 def _executed_qty(order):
@@ -95,10 +109,35 @@ def resolve_ambiguous(lookup, client_id, *, sleep=None, polls=3, delays=(2, 3, 3
         last_order = order
         status = str(order.get('status') or '').upper()
         executed = _executed_qty(order)
-        if executed > 0 and status not in ('NEW',):
+        if status == 'FILLED' or (status in TERMINAL_UNFILLED and executed > 0):
             return EXECUTED, order
         if status in TERMINAL_UNFILLED and executed <= 0:
             return ABSENT, order
-    if last_order is not None and _executed_qty(last_order) > 0:
-        return EXECUTED, last_order
+        # NEW / PARTIALLY_FILLED: still executing, keep polling.
     return UNKNOWN, last_order
+
+
+def recheck_previous(lookup, client_ids):
+    """Look up earlier attempt ids once more right before a resend.
+
+    Binance may expose an accepted order with a delay. Returns (EXECUTED,
+    order) if any earlier attempt shows execution, (ABSENT, None) only when
+    every earlier id is still reported as non-existent or ended unfilled, and
+    (UNKNOWN, order_or_None) otherwise; only ABSENT allows the resend.
+    """
+    for client_id in client_ids:
+        try:
+            order = lookup({'origClientOrderId': client_id})
+        except Exception as exc:
+            if _error_code(exc) == ORDER_DOES_NOT_EXIST:
+                continue
+            return UNKNOWN, None
+        if not isinstance(order, dict):
+            return UNKNOWN, None
+        status = str(order.get('status') or '').upper()
+        executed = _executed_qty(order)
+        if status == 'FILLED' or executed > 0:
+            return EXECUTED, order
+        if status not in TERMINAL_UNFILLED:
+            return UNKNOWN, order
+    return ABSENT, None

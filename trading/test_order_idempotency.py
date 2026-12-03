@@ -6,7 +6,9 @@ The bot must look the order up by its client id before resending, so a lost
 response never opens a second position.
 """
 
+import http.client
 import io
+import json
 import os
 import socket
 import sys
@@ -59,6 +61,20 @@ class ExecuteThenFail(FakeBinanceClient):
         return self._maybe_fail(method.upper(), path, params,
                                 lambda: FakeBinanceClient.futures_signed(self, method, path, params))
     fut_signed = futures_signed
+
+
+class DelayedVisibility(ExecuteThenFail):
+    """Executes the first POST, loses its response and hides it for N lookups."""
+
+    def __init__(self, state, fail_path, hidden_lookups):
+        super().__init__(state, fail_path, socket.timeout('timed out'))
+        self.hidden_lookups = hidden_lookups
+
+    def _maybe_fail(self, method, path, params, call):
+        if method == 'GET' and 'origClientOrderId' in (params or {}) and self.hidden_lookups > 0:
+            self.hidden_lookups -= 1
+            raise FakeBinanceError('Order does not exist.', -2013)
+        return super()._maybe_fail(method, path, params, call)
 
 
 def _state():
@@ -114,6 +130,26 @@ class LongEntryIdempotencyTests(unittest.TestCase):
         self.assertIsNone(position)
         self.assertIn('URGENTE', message)
 
+    def test_late_visible_buy_is_found_before_resend(self):
+        # The first two lookups say "does not exist"; the re-check right before
+        # the resend finds the executed order, so no second BUY is sent.
+        client = DelayedVisibility(_state(), '/api/v3/order', hidden_lookups=2)
+        position, message = self.run_long(client)
+
+        buys = [c for c in _posts(client, 'spot_signed:POST:/api/v3/order')
+                if c['payload']['params'].get('side') == 'BUY']
+        self.assertEqual(1, len(buys))
+        self.assertIsNotNone(position, message)
+
+    def test_truncated_response_after_fill_is_resolved_not_reported_as_failure(self):
+        client = ExecuteThenFail(_state(), '/api/v3/order', http.client.IncompleteRead(b'{"orde'))
+        position, message = self.run_long(client)
+
+        buys = [c for c in _posts(client, 'spot_signed:POST:/api/v3/order')
+                if c['payload']['params'].get('side') == 'BUY']
+        self.assertEqual(1, len(buys))
+        self.assertIsNotNone(position, message)
+
     def test_buy_never_placed_is_retried_once_with_new_client_id(self):
         client = FakeBinanceClient(_state())
         client.state.queue_error('spot_signed:POST:/api/v3/order', socket.timeout('timed out'))
@@ -166,6 +202,22 @@ class ShortEntryIdempotencyTests(unittest.TestCase):
         self.assertIsNone(position)
         self.assertIn('URGENTE', message)
 
+    def test_late_visible_sell_is_found_before_resend(self):
+        client = DelayedVisibility(_state(), '/fapi/v1/order', hidden_lookups=2)
+        position, message = self.run_short(client)
+
+        self.assertEqual(1, len(self._sells(client)))
+        self.assertIsNotNone(position, message)
+
+    def test_leverage_failure_blocks_the_entry(self):
+        client = FakeBinanceClient(_state())
+        client.state.queue_error('futures_signed:POST:/fapi/v1/leverage', FakeBinanceError('leverage rejected', -4028))
+        position, message = self.run_short(client)
+
+        self.assertIsNone(position)
+        self.assertIn('leverage', message)
+        self.assertEqual([], self._sells(client))
+
     def test_sell_never_placed_is_retried_with_new_client_id(self):
         client = FakeBinanceClient(_state())
         client.state.queue_error('futures_signed:POST:/fapi/v1/order', socket.timeout('timed out'))
@@ -208,6 +260,18 @@ class ResolveAmbiguousTests(unittest.TestCase):
         status, _ = order_idempotency.resolve_ambiguous(lookup, 'id', sleep=lambda _s: None)
         self.assertEqual(order_idempotency.ABSENT, status)
 
+    def test_partial_fill_keeps_polling_until_terminal(self):
+        answers = [{'status': 'PARTIALLY_FILLED', 'executedQty': '0.4'},
+                   {'status': 'FILLED', 'executedQty': '1'}]
+        status, order = order_idempotency.resolve_ambiguous(lambda _p: answers.pop(0), 'id', sleep=lambda _s: None)
+        self.assertEqual(order_idempotency.EXECUTED, status)
+        self.assertEqual('1', order['executedQty'])
+
+    def test_partial_fill_that_never_settles_is_unknown(self):
+        status, _ = order_idempotency.resolve_ambiguous(
+            lambda _p: {'status': 'PARTIALLY_FILLED', 'executedQty': '0.4'}, 'id', sleep=lambda _s: None)
+        self.assertEqual(order_idempotency.UNKNOWN, status)
+
     def test_errors_without_evidence_are_unknown(self):
         def lookup(_params):
             raise socket.timeout('x')
@@ -223,14 +287,17 @@ class ResolveAmbiguousTests(unittest.TestCase):
         self.assertRegex(a, r'^[A-Za-z0-9_]+$')
 
     def test_ambiguity_classification(self):
-        def http(status):
+        def http_error(status):
             return urllib.error.HTTPError('https://x', status, 'x', {}, io.BytesIO(b''))
 
         self.assertTrue(order_idempotency.is_ambiguous_post_error(socket.timeout('x')))
         self.assertTrue(order_idempotency.is_ambiguous_post_error(urllib.error.URLError('reset')))
-        self.assertTrue(order_idempotency.is_ambiguous_post_error(http(503)))
-        self.assertFalse(order_idempotency.is_ambiguous_post_error(http(400)))
-        self.assertFalse(order_idempotency.is_ambiguous_post_error(http(429)))
+        self.assertTrue(order_idempotency.is_ambiguous_post_error(http_error(503)))
+        self.assertFalse(order_idempotency.is_ambiguous_post_error(http_error(400)))
+        self.assertFalse(order_idempotency.is_ambiguous_post_error(http_error(429)))
+        self.assertFalse(order_idempotency.is_ambiguous_post_error(FakeBinanceError('insufficient', -2010)))
+        self.assertTrue(order_idempotency.is_ambiguous_post_error(http.client.IncompleteRead(b'x')))
+        self.assertTrue(order_idempotency.is_ambiguous_post_error(json.JSONDecodeError('x', 'doc', 0)))
 
 
 class HttpLayerResendTests(unittest.TestCase):
@@ -253,16 +320,21 @@ class HttpLayerResendTests(unittest.TestCase):
     def test_order_and_transfer_posts_are_never_resent(self):
         for url, body in (
             ('https://api.binance.com/api/v3/order', 'symbol=BTCUSDT&side=BUY&type=MARKET'),
+            ('https://api.binance.com/api/v3/order', 'type=MARKET&side=buy&symbol=BTCUSDT'),
             ('https://fapi.binance.com/fapi/v1/order', 'symbol=BTCUSDT&side=SELL&type=MARKET'),
             ('https://api.binance.com/sapi/v1/asset/transfer', 'type=MAIN_UMFUTURE&amount=10'),
         ):
             with self.subTest(url=url):
                 self.assertEqual(1, self._count_attempts(self._post(url, body), socket.timeout('x')))
 
-    def test_reduce_only_and_get_keep_retrying(self):
+    def test_protective_exit_and_get_requests_keep_retrying(self):
         reduce_only = self._post('https://fapi.binance.com/fapi/v1/order',
                                  'symbol=BTCUSDT&side=BUY&type=STOP_MARKET&reduceOnly=true')
         self.assertEqual(utils.config.NET_RETRIES, self._count_attempts(reduce_only, socket.timeout('x')))
+        spot_sell = self._post('https://api.binance.com/api/v3/order', 'symbol=BTCUSDT&side=SELL&type=MARKET')
+        self.assertEqual(utils.config.NET_RETRIES, self._count_attempts(spot_sell, socket.timeout('x')))
+        oco = self._post('https://api.binance.com/api/v3/order/oco', 'symbol=BTCUSDT&side=SELL')
+        self.assertEqual(utils.config.NET_RETRIES, self._count_attempts(oco, socket.timeout('x')))
         self.assertEqual(utils.config.NET_RETRIES,
                          self._count_attempts('https://api.binance.com/api/v3/ticker/price', socket.timeout('x')))
 

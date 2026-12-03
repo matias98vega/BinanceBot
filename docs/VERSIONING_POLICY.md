@@ -53,7 +53,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.6: preventive Spot LONG closes require attributable exchange evidence.
 - v1.7: all productive Spot LONG order quantities use fixed decimals; partial and OCO recovery remain capped to managed inventory.
 - v1.8: the Guardian SHORT software stop-loss can execute (UTF-8 safe alert) and books a close only after the order is confirmed FILLED; a failed close keeps the position and its TP/SL (audit F-01/F-02). The cycle's SHORT software SL and stale exits use the same confirmed close, closed SHORTs cancel both TP and native SL, and transient lookups no longer erase the native SL id (audit F-19/F-20).
-- v1.9: entry orders are idempotent (per-attempt client order id and lookup before any resend) and the HTTP layer never resends orders or transfers (audit F-03).
+- v1.9: entry orders are idempotent (per-attempt client order id and lookup before any resend) and the HTTP layer never resends entry orders or transfers (audit F-03).
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 

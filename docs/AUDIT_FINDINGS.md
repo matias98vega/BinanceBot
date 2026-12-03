@@ -162,12 +162,13 @@ segunda posición y el estado solo registra la última.
 ### Resolución
 
 - **Capa HTTP:** `_urlopen` ya no reenvía, ante un timeout, un reset o un 5xx,
-  los POST que pueden abrir exposición o mover fondos: órdenes Spot, órdenes
+  los POST que pueden abrir exposición o mover fondos: compras Spot, órdenes
   Futures que no son `reduceOnly`, transferencias entre wallets (rebalance) y
   conversión de dust. Los rate limits (429/418) se siguen reintentando, porque
-  Binance los rechaza antes de procesarlos. Las órdenes de protección
-  `reduceOnly` y los GET mantienen el reintento: un duplicado no puede abrir
-  posición y perder un SL sería peor.
+  Binance los rechaza antes de procesarlos. Las ventas Spot de salida, la
+  creación de OCO, las órdenes de protección `reduceOnly` y los GET mantienen
+  el reintento: un duplicado no puede abrir exposición y perder una salida o un
+  SL sería peor.
 - **Entradas (`open_long` y `open_short`):** cada intento lleva su propio
   `newClientOrderId` (`trading/order_idempotency.py`). Ante un error ambiguo,
   la orden se consulta por ese id antes de reenviar:
@@ -177,8 +178,17 @@ segunda posición y el estado solo registra la última.
     `order_outcome_unknown`. La auditoría de huérfanos (Spot) o la
     reconciliación Futures toman la posición si llegó a abrirse.
 - **Otros cambios:** los SHORT dejan de reintentar errores 4xx determinísticos
-  (igual que los LONG desde v1.4). `_ensure_leverage` reintenta explícitamente,
-  porque es idempotente y antes dependía del reintento HTTP.
+  (igual que los LONG desde v1.4). Si el leverage no se puede confirmar, no se
+  abre el SHORT (antes se ignoraba el error y se abría con el leverage que
+  tuviera la cuenta).
+- **Revisión independiente:** encontró que la primera versión quitaba el
+  reintento también a las ventas de salida y de SL de los LONG (regresión), que
+  un id podía reportarse inexistente por demora de Binance y reenviarse igual,
+  que respuestas truncadas no se trataban como ambiguas y que una orden a medio
+  llenar contaba como ejecutada. Ahora: solo las compras Spot pierden el
+  reintento HTTP; antes de cada reenvío se vuelven a consultar los ids
+  anteriores; todo error que no sea un rechazo 4xx es ambiguo; y solo un estado
+  final cuenta como ejecutado.
 - **Prevención:** `trading/test_order_idempotency.py` cubre orden ejecutada con
   respuesta perdida (Spot y Futures), resultado indeterminado, orden nunca
   colocada, clasificación de errores y reenvío en la capa HTTP. 9 casos
@@ -460,9 +470,9 @@ la cantidad; usar `event_key` estable en la alerta; agregar el test de
 - **Archivo:** `trading/longs.py` (bucle `OCO_MAX_RETRIES` y recolocación de OCO).
 - **Origen:** corrección de F-03.
 
-**Problema.** Desde F-03 la capa HTTP ya no reenvía la creación de una OCO,
-pero el bucle de `open_long` sí la reintenta ante cualquier error. Si una OCO
-se creó y su respuesta se perdió, el reintento falla por balance bloqueado
+**Problema.** La creación de una OCO se reintenta (en la capa HTTP y en el
+bucle de `open_long`) sin un id idempotente. Si una OCO se creó y su
+respuesta se perdió, el reintento falla por balance bloqueado
 (-2010) y el flujo puede terminar en recálculo de balance, venta de emergencia
 o `recovery_pending`, en lugar de reconocer la OCO existente.
 

@@ -198,7 +198,6 @@ def validate_position_capacity(state, direction, max_positions):
 
 # ── HTTP con retry ────────────────────────────────────────────────────────────
 _NON_RETRYABLE_POST_PATHS = {
-    '/api/v3/order',            # Spot orders (entries, exits, emergency sells)
     '/sapi/v1/asset/transfer',  # wallet transfers (rebalance)
     '/sapi/v1/asset/dust',      # dust conversion
 }
@@ -218,7 +217,8 @@ def _is_unsafe_to_resend(req_or_url):
     so _urlopen never resends them; callers resolve the outcome (for example by
     client order id; audit F-03). reduceOnly Futures orders cannot open
     exposure and keep the previous retry behavior, so a lost protection order
-    is not traded for a harmless duplicate.
+    is not traded for a harmless duplicate. Spot SELL exits and OCO creation
+    also keep it for the same reason (audit F-23 tracks OCO idempotency).
     """
     if _request_method(req_or_url) not in ('POST', 'PUT'):
         return False
@@ -228,11 +228,17 @@ def _is_unsafe_to_resend(req_or_url):
         return False
     if path in _NON_RETRYABLE_POST_PATHS:
         return True
+    data = getattr(req_or_url, 'data', None) or b''
+    if isinstance(data, bytes):
+        data = data.decode('utf-8', errors='replace')
+    fields = urllib.parse.parse_qs(str(data))
+    if path == '/api/v3/order':
+        # Spot BUYs open exposure. SELL exits keep the previous retry: their
+        # callers have no client-id lookup, and a duplicate SELL is limited by
+        # the free balance, while a lost exit would leave the asset unprotected.
+        return fields.get('side', [''])[0].upper() == 'BUY'
     if path == '/fapi/v1/order':
-        data = getattr(req_or_url, 'data', None) or b''
-        if isinstance(data, bytes):
-            data = data.decode('utf-8', errors='replace')
-        return 'reduceOnly=true' not in str(data)
+        return fields.get('reduceOnly', [''])[0].lower() != 'true'
     return False
 
 

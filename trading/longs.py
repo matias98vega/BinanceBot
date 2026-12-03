@@ -193,6 +193,8 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
     attempts = 0
     outcome_unknown = False
     entry_nonce = f'{int(time.time() * 1000)}'
+    ambiguous_ids = []
+    spot_lookup = lambda lookup: BINANCE.spot_signed('GET', '/api/v3/order', dict(lookup, symbol=sym))
     for _attempt in range(4):
         attempts = _attempt + 1
         client_id = order_idempotency.client_order_id('bel', sym, entry_nonce, attempts)
@@ -203,6 +205,16 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
             'quantity': qty_payload,
             'newClientOrderId': client_id,
         }
+        if ambiguous_ids:
+            # Binance may expose an accepted order late: re-check every earlier
+            # ambiguous attempt right before resending (audit F-03).
+            status, found = order_idempotency.recheck_previous(spot_lookup, ambiguous_ids)
+            if status == order_idempotency.EXECUTED:
+                buy = found
+                break
+            if status != order_idempotency.ABSENT:
+                outcome_unknown = True
+                break
         try:
             decision_timeline.record_order_event('order_sent', sym, 'LONG', f'BUY MARKET {sym}', details=params)
             buy = BINANCE.spot_signed('POST', '/api/v3/order', params)
@@ -213,10 +225,8 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
                 utils.log_binance_http_error('spot market buy', sym, 'BUY', 'MARKET', params, e)
             last_err = e
             if order_idempotency.is_ambiguous_post_error(e):
-                status, found = order_idempotency.resolve_ambiguous(
-                    lambda lookup: BINANCE.spot_signed('GET', '/api/v3/order', dict(lookup, symbol=sym)),
-                    client_id,
-                )
+                ambiguous_ids.append(client_id)
+                status, found = order_idempotency.resolve_ambiguous(spot_lookup, client_id)
                 if status == order_idempotency.EXECUTED:
                     buy = found
                     decision_timeline.record_order_event(
