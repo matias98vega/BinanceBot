@@ -26,8 +26,8 @@ BASE_FEE = Decimal('0.00001275')
 class BaseFeeClient(OfflinePartialClient):
     """Offline client whose SELL fee is taken from the base asset balance."""
 
-    def __init__(self, trades_readable=True):
-        super().__init__(managed=MANAGED, extra=EXTRA)
+    def __init__(self, trades_readable=True, extra=EXTRA):
+        super().__init__(managed=MANAGED, extra=extra)
         self.executed = EXECUTED
         self.price = 566.12
         self.trades_readable = trades_readable
@@ -74,11 +74,43 @@ class PartialSpotBaseFeeTests(unittest.TestCase):
         self.assertEqual(result['status'], 'BALANCE_EXECUTION_MISMATCH')
         self.assertTrue(pos.get('recovery_pending'))
 
-    def _locked_like_production(self):
+    def test_fee_paid_from_managed_remainder_protects_what_is_free(self):
+        # No spare base inventory: the fee comes out of the remainder itself,
+        # so only 0.017 - fee is free; protect the step-floored free amount.
+        client = BaseFeeClient(extra='0')
+        pos = _bnb_like_position()
+        result = partial_spot_long.attempt_partial_long_spot(client, pos, 566.12)
+
+        self.assertEqual(result['status'], 'PARTIAL_EXECUTED_PROTECTED', result)
+        self.assertEqual(client.oco_calls[-1]['quantity'], '0.016')
+        self.assertFalse(pos.get('recovery_pending'))
+
+    def test_locked_recovery_with_fee_from_managed_remainder_protects_free(self):
+        client, pos = self._locked_like_production(extra='0')
+        client.trades_readable = True
+
+        result = partial_spot_long.reconcile_pending_partial_long_spot(client, pos)
+
+        self.assertEqual(result['status'], 'CONFIRMED_PARTIAL_PROTECTED', result)
+        self.assertEqual(client.oco_calls[-1]['quantity'], '0.016')
+        self.assertFalse(pos.get('recovery_pending'))
+
+    def test_unexplained_shortfall_larger_than_fee_stays_locked(self):
+        client, pos = self._locked_like_production(extra='0')
+        client.trades_readable = True
+        client.total -= Decimal('0.002')  # missing balance not explained by the fee
+
+        result = partial_spot_long.reconcile_pending_partial_long_spot(client, pos)
+
+        self.assertEqual(result['status'], 'BALANCE_OR_ORDER_MISMATCH')
+        self.assertTrue(pos.get('recovery_pending'))
+        self.assertFalse(client.oco_calls)
+
+    def _locked_like_production(self, extra=EXTRA):
         # Production shape: the partial SELL executed, the fee was taken in the
         # base asset and the bot (unable to account for it) locked the
         # position in recovery without protection.
-        client = BaseFeeClient(trades_readable=False)
+        client = BaseFeeClient(trades_readable=False, extra=extra)
         pos = _bnb_like_position()
         result = partial_spot_long.attempt_partial_long_spot(client, pos, 566.12)
         self.assertEqual(result['status'], 'BALANCE_EXECUTION_MISMATCH')

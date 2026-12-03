@@ -40,7 +40,10 @@ habilita `safe.directory` solo para la carpeta del repositorio, para que git
 acepte trabajar como root sobre una carpeta de `binancebot`.
 
 El aviso de vaciado se borra al desplegar, cuando el deploy falla o queda
-bloqueado, y a partir del sexto intento bloqueado. El bot ignora un aviso que
+bloqueado, y a partir del sexto intento bloqueado. Además, una misma versión
+nunca mantiene las entradas pausadas más de 24 horas: si el bot no logra
+quedar en cero en ese plazo, el automatizador reanuda las entradas y avisa
+como CRITICAL ("Deploy bloqueado"). El bot ignora un aviso que
 no se renovó en la última hora, así que un automatizador detenido nunca frena
 el trading.
 

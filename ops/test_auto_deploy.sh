@@ -188,4 +188,16 @@ run >/dev/null
 rm -f "$TMP/worktree/untracked.txt"
 pass "A14 blocked deploy releases the entry drain"
 
+# A15 the drain is capped per release: after the limit, entries resume and a
+# CRITICAL notice is sent while the deploy keeps waiting.
+T9="$(new_commit feature9)"
+positions '[{"id": "long_stuck"}]'
+run >/dev/null
+[[ -e "$TMP/drain" ]] || fail "A15 drain should start"
+printf '%s\n' "$(( $(date +%s) - 100000 ))" > "$TMP/state/drain-since-$T9"
+out="$(run)"
+[[ "$out" == *DRAIN_EXPIRED* && ! -e "$TMP/drain" ]] || fail "A15 drain must expire: $out"
+[[ "$(notifies 'Deploy bloqueado')" -ge 1 ]] || fail "A15 expiry not notified"
+pass "A15 drain is capped per release"
+
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

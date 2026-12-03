@@ -56,6 +56,7 @@ Severidad:
 | F-22 | Baja | ABIERTO | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
 | F-23 | Media | ABIERTO | Creación de OCO de protección sin id idempotente |
 | F-24 | Crítica | RESUELTO (PR pendiente de merge) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
+| F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -515,6 +516,12 @@ que espera cero posiciones.
   trades de esa orden (`GET /api/v3/myTrades` por `orderId`) y se suma antes de
   comparar o de probar el remanente. Si esa lectura falla se usa 0, es decir,
   la comprobación estricta anterior (falla cerrada).
+- **Revisión independiente:** si la cuenta no tiene saldo extra del activo,
+  la comisión sale de la propia posición y la OCO por el remanente completo
+  sería rechazada. Ahora se protege lo realmente libre (redondeado al paso),
+  solo cuando el faltante se explica por esa comisión; cualquier otro
+  faltante sigue bloqueando. La lectura de la comisión se reintenta una vez si
+  el trade todavía no aparece.
 - **Prevención:** `trading/test_partial_spot_base_fee.py` reproduce el caso con
   los números de producción: parcial con comisión en el activo base protegida,
   reconciliación de una posición ya trabada, y ambos caminos sin evidencia de
@@ -526,6 +533,17 @@ que espera cero posiciones.
 - **Posición actual:** no se destraba sola con la v1.7 en producción y, a su
   vez, impide desplegar la corrección. Requiere una acción puntual autorizada
   por el operador.
+
+## F-25 — El vaciado previo al deploy no se ve en Telegram ni en BotState
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Origen:** revisión independiente del PR #7.
+
+**Problema.** Mientras el bot no abre entradas por un deploy pendiente, el
+ciclo termina como `IDLE_NO_SIGNAL` y Telegram no explica la pausa.
+
+**Corrección propuesta.** Reflejarlo en el estado operativo (por ejemplo
+`operational_reason=DEPLOY_DRAIN`) y mostrarlo en Diagnóstico.
 
 ---
 
@@ -554,5 +572,5 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
 | 2026-12-01 | F-19, F-20 | [PR #5](https://github.com/matias98vega/BinanceBot/pull/5) | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |
 | 2026-12-03 | F-03 | [PR #6](https://github.com/matias98vega/BinanceBot/pull/6) | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |
-| 2026-12-03 | F-24 | PR pendiente | Parcial LONG con comisión en el activo base: reconciliación correcta en vez de bloqueo sin protección |
-| 2026-12-03 | F-12 (mitigación) | PR pendiente | Vaciado de entradas mientras un deploy espera cero exposición |
+| 2026-12-03 | F-24 | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Parcial LONG con comisión en el activo base: reconciliación correcta en vez de bloqueo sin protección |
+| 2026-12-03 | F-12 (mitigación) | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Vaciado de entradas mientras un deploy espera cero exposición |
