@@ -14,11 +14,39 @@ audit then reports the file as CRITICAL and blocks every deploy.
 - if the file does not end with a newline (a tail cut by an older writer or a
   crash), it starts the new record on its own line instead of gluing it to the
   broken one. Existing bytes are never rewritten or removed.
+
+The rollback assumes every writer of the file takes the same ``flock`` (all
+JSONL writers in this repository use this module or ``write_locked``).
 """
 
 import fcntl
 import json
 import os
+
+
+def write_locked(fd, payload, readable=True):
+    """Append ``payload`` to ``fd`` (O_APPEND, flock already held) or nothing.
+
+    On a failed or short write the file is truncated back to its size before
+    the append. With ``readable`` a cut tail gets a newline first.
+    """
+    start = os.fstat(fd).st_size
+    if readable and start > 0 and os.pread(fd, 1, start - 1) != b'\n':
+        payload = b'\n' + payload
+    written = 0
+    try:
+        while written < len(payload):
+            count = os.write(fd, payload[written:])
+            if count <= 0:
+                raise OSError('short write appending (fd %s)' % fd)
+            written += count
+    except BaseException:
+        try:
+            os.ftruncate(fd, start)
+        except OSError:
+            pass
+        raise
+    return written
 
 
 def append_line(path, line, mode=0o666):
@@ -28,26 +56,17 @@ def append_line(path, line, mode=0o666):
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, mode)
+    readable = True
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, mode)
+    except PermissionError:
+        # Writable but not readable: append without the cut-tail check.
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, mode)
+        readable = False
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            start = os.fstat(fd).st_size
-            if start > 0 and os.pread(fd, 1, start - 1) != b'\n':
-                payload = b'\n' + payload
-            written = 0
-            try:
-                while written < len(payload):
-                    count = os.write(fd, payload[written:])
-                    if count <= 0:
-                        raise OSError('short write appending to %s' % path)
-                    written += count
-            except BaseException:
-                try:
-                    os.ftruncate(fd, start)
-                except OSError:
-                    pass
-                raise
+            write_locked(fd, payload, readable=readable)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:

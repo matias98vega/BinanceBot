@@ -945,7 +945,8 @@ carpetas de deploy más recientes de `/var/tmp` (`AUTO_DEPLOY_KEEP_DEPLOY_TMP`).
 - **Severidad:** Alta · **Estado:** RESUELTO (mergeado; deploy pendiente)
 - **Archivo:** escritores de `data/history/*.jsonl` (`history.py`,
   `decision_timeline.py`, `operational_state.py`, `analytics.py`,
-  `capital_ledger.py`, `feature_store.py`).
+  `capital_ledger.py`, `feature_store.py`, `pre_entry_gate_evidence.py`,
+  `reconcile_existing_positions.py`).
 - **Origen:** incidente F-31, 2026-12-03.
 
 **Problema.** Los escritores hacían `open(path, 'a').write(línea)`. Con el disco

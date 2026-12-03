@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Durable, fail-open observability for pre-entry gate evaluations."""
 import fcntl
+import jsonl_append
 import hashlib
 import json
 import logging
@@ -206,8 +207,8 @@ def append_record(record, path=None):
             fcntl.flock(handle, fcntl.LOCK_EX)
             if _tail_contains(handle, record.get('evaluation_id'), record.get('event_type')):
                 return {'written': False, 'duplicate': True, 'duration_ms': (time.perf_counter()-started)*1000, 'bytes': 0}
-            os.write(fd, payload); os.fsync(fd)
-            return {'written': True, 'duplicate': False, 'duration_ms': (time.perf_counter()-started)*1000, 'bytes': len(payload)}
+            written = jsonl_append.write_locked(fd, payload); os.fsync(fd)  # audit F-32
+            return {'written': True, 'duplicate': False, 'duration_ms': (time.perf_counter()-started)*1000, 'bytes': written}
     finally:
         try: fcntl.flock(fd, fcntl.LOCK_UN)
         except Exception: pass

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reconcile local open positions created before analytics existed."""
 import json
+import jsonl_append
 import os
 from datetime import datetime, timezone
 from config_loader import load_config
@@ -117,10 +118,8 @@ def _build_recovered_open(position, recovered_at):
 def _append_records(path, records):
     if not records:
         return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'a', encoding='utf-8') as f:
-        for record in records:
-            f.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+    for record in records:
+        jsonl_append.append_jsonl(path, record)  # audit F-32
 
 
 def reconcile():
