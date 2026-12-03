@@ -1,3 +1,8 @@
+# 2026-12-03 — Spot coins in the Capital page
+
+- Audit F-35: the Telegram Capital page shows "Con monedas Spot (mercado)" under Total and "Monedas fuera de posiciones" under Spot, from the read-only live observation (`spot_untracked_coins_value`). An incomplete observation shows "No disponible", never 0.
+- `spot_real`, used by the rebalance, is unchanged. UI only; no new `bot_version`.
+
 # 2026-12-03 — Dust cleaning v1.17
 
 - New runtime `v1.17-dust-cleaning`; existing trades retain their opening version.

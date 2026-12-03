@@ -1859,12 +1859,15 @@ def _capital_accounting_payload(metrics=None):
         'observation_complete': bool(summary.get('observation_complete')),
         'missing_fields': summary.get('missing_fields') or [],
         'has_reliable_baseline': has_reliable_baseline,
+        'observed_equity': summary.get('observed_equity'),
+        'spot_untracked_coins_value': summary.get('spot_untracked_coins_value'),
+        'spot_bnb_value': summary.get('spot_bnb_value'),
     }
     return payload
 
 
-def _capital_accounting_lines(metrics=None, compact=False):
-    accounting = _capital_accounting_payload(metrics)
+def _capital_accounting_lines(metrics=None, compact=False, accounting=None):
+    accounting = accounting if accounting is not None else _capital_accounting_payload(metrics)
     if compact:
         lines = [
             'Trading ajustado:',
@@ -2099,6 +2102,7 @@ class CapitalPage(MenuPage):
         max_position = metrics.get('max_position_percent')
         rebalance = metrics.get('rebalance') or {}
         direction_label = _direction_label(rebalance.get('direction'))
+        accounting = _capital_accounting_payload(metrics)
         lines = [
             '\U0001F4B0 Capital',
             '',
@@ -2111,11 +2115,14 @@ class CapitalPage(MenuPage):
             f'Libre: {_fmt_money(_money_free(metrics.get("total_real"), _total_used(metrics)))}',
             f'Autorizado: {_fmt_money(metrics["total_authorized"])}',
             f'Limite: {_fmt_money(metrics["total_limit"])}',
+            f'Con monedas Spot (mercado): {_fmt_money_or_unavailable(accounting.get("observed_equity") if accounting.get("observation_complete") else None)}',
             '',
             'Spot:',
             f'Real: {_fmt_money(metrics["spot_real"])}',
             f'Usado: {_fmt_money(metrics["spot_used"])}',
             f'Libre: {_fmt_money(_money_free(metrics.get("spot_real"), metrics.get("spot_used")))}',
+            f'Monedas fuera de posiciones: {_fmt_money_or_unavailable(accounting.get("spot_untracked_coins_value"))}',
+            f'BNB: {_fmt_money_or_unavailable(accounting.get("spot_bnb_value"))}',
         ]
         if metrics.get('spot_reserved'):
             lines.append(f'Reserva: {_fmt_money(metrics.get("spot_reserved"))}')
@@ -2190,7 +2197,7 @@ class CapitalPage(MenuPage):
         if metrics.get('warning'):
             lines.extend(['', 'Info:', metrics.get('warning')])
         lines.extend([''])
-        lines.extend(_capital_accounting_lines(metrics))
+        lines.extend(_capital_accounting_lines(metrics, accounting=accounting))
         risk_lines = []
         if max_exposure is not None:
             risk_lines.append(f'Max exposicion: {max_exposure:.2f}%')

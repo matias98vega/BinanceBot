@@ -85,8 +85,13 @@ def observe_capital(client=None, now=None):
                 errors.append(f'missing_current_price:{asset}USDT')
             else:
                 spot_equity += quantity * price
+    # BNB and stablecoins are not dust: the dust cleaner converts into BNB (audit F-35).
+    reserve_assets = {'USDC', 'BNB', 'FDUSD'}
+    reserve_value = sum(balances.get(a, 0.0) * (prices.get(f'{a}USDT') or 0.0) for a in reserve_assets)
+    bnb_value = balances.get('BNB', 0.0) * (prices.get('BNBUSDT') or 0.0)
     open_positions = []
     spot_upnl = 0.0
+    managed_spot_value = 0.0
     for position in state.get('positions', []) if isinstance(state.get('positions'), list) else []:
         if not isinstance(position, dict):
             continue
@@ -112,6 +117,7 @@ def observe_capital(client=None, now=None):
                 continue
             upnl = (price - entry) * quantity
             spot_upnl += upnl
+            managed_spot_value += price * quantity
             open_positions.append({'symbol': symbol, 'wallet': 'SPOT', 'side': 'LONG', 'quantity': quantity, 'entry_price': entry, 'current_price': price, 'unrealized_pnl': round(upnl, 8)})
     futures_upnl = _number(futures_account.get('totalUnrealizedProfit')) if isinstance(futures_account, dict) else None
     futures_wallet = _number(futures_account.get('totalWalletBalance')) if isinstance(futures_account, dict) else None
@@ -144,6 +150,9 @@ def observe_capital(client=None, now=None):
         'observation_age_seconds': 0.0, 'spot_real': round(spot_equity, 8), 'futures_real': None if futures_real is None else round(futures_real, 8),
         'observed_equity': None if equity is None else round(equity, 8), 'baseline_spot_unrealized_pnl': None if errors else round(spot_upnl, 8),
         'baseline_futures_unrealized_pnl': futures_upnl, 'baseline_unrealized_pnl': None if baseline is None else round(baseline, 8),
+        # Coins held in Spot outside tracked positions (dust, unsold remainders), audit F-35.
+        'spot_untracked_coins_value': None if errors else round(max(0.0, spot_equity - balances.get('USDT', 0.0) - reserve_value - managed_spot_value), 8),
+        'spot_bnb_value': None if errors else round(bnb_value, 8),
         'open_positions_at_bootstrap': open_positions, 'bot_version': bot_state.get('bot_version') or version_history.current_version(),
         'transfer_active': transfer_active, 'errors': sorted(set(errors)),
         'rebalance': {'persistent_pending': bool(rebalance_status.get('pending')), 'persistent_status': rebalance_status.get('status'), 'derived_status': (bot_state.get('rebalance') or {}).get('status'), 'derived_only': not rebalance_status.get('pending') and (bot_state.get('rebalance') or {}).get('status') == 'PENDING'},
