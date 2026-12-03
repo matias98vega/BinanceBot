@@ -1032,6 +1032,16 @@ No toca el estado, `trades.jsonl` ni el PnL diario; sin nueva `bot_version`.
 Con esto, el ledger recibe PnL neto estimado, la corrección con las comisiones
 reales (F-34) y el funding.
 
+**Incidente del deploy de `8086352` (2026-12-03, revertido automáticamente).**
+Antes del 2026-12-04 UTC, la consulta de funding salía con inicio posterior al
+fin y Binance la rechazaba. El `except` que debía registrarlo fallaba con
+`UnboundLocalError`, porque `CycleRunner.run` tenía tres `import logging`
+locales que vuelven local el nombre en toda la función. El ciclo del canary
+terminó en error, el deploy hizo rollback y producción siguió en `d0032bb`.
+Corrección: se quitaron los imports locales, con un test AST que lo impide, y
+el funding no consulta mientras el inicio no es anterior a ahora. `d0032bb`
+tenía el mismo riesgo latente en el `except` de la conciliación de comisiones.
+
 ---
 
 ## F-34 — El PnL registrado por trade es bruto y no coincide con el exchange
@@ -1234,3 +1244,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-35 | PR | La página Capital de Telegram muestra el valor de las monedas Spot fuera de posiciones y el total con ellas |
 | 2026-12-03 | F-33, F-34 (comisiones reales) | PR | Conciliación de cada trade cerrado con sus ejecuciones en Binance; la diferencia con el estimado se registra en el ledger |
 | 2026-12-03 | F-33 (funding) | PR | El funding de Futures se registra en el ledger de capital una vez por hora |
+| 2026-12-03 | Incidente deploy `8086352` | PR | `UnboundLocalError` de `logging` en `CycleRunner.run` y consulta de funding con inicio futuro; deploy revertido automáticamente |

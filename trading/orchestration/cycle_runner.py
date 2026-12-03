@@ -584,7 +584,6 @@ class CycleRunner:
                     self.out(f'⚠️ LONG no abierto: {msg}')
                     utils.send_alert(format_open_failure_alert('LONG', best_long['symbol'], msg))
                     # Log detallado para debugging
-                    import logging
                     logging.error(f'LONG fallido {best_long["symbol"]}: {msg}')
             else:
                 motivo = descarte_long.get('MERCADO', 'sin candidatos válidos')
@@ -656,7 +655,6 @@ class CycleRunner:
                     self.out(f'⚠️ SHORT no abierto: {msg}')
                     utils.send_alert(format_open_failure_alert('SHORT', best_short['symbol'], msg))
                     # Log detallado para debugging
-                    import logging
                     logging.error(f'SHORT fallido {best_short["symbol"]}: {msg}')
             else:
                 motivo = descarte_short.get('MERCADO', 'sin candidatos válidos')
@@ -720,7 +718,6 @@ class CycleRunner:
                 futures_observability['futures_reconciliation'] = reconciliation
                 futures_observability['futures_reconciliation_summary'] = reconciliation.get('summary') or {}
                 if futures_observability.get('futures_open_positions_count') and not reconciliation.get('summary', {}).get('observed_count'):
-                    import logging
                     logging.warning('FUTURES RECONCILIATION MISMATCH observed_positions_missing')
             except Exception as e:
                 self.out(f'Futures reconciliation warning: {e}')

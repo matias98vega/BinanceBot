@@ -96,6 +96,8 @@ def sync(client, ledger_file=None, status_file=None, now=None, force=False):
     refs, latest, adjusted = _ledger_state(ledger_file)
     floor = max(t for t in (FUNDING_START, adjusted) if t)
     start = max(floor, latest) if latest else floor
+    if start >= now:
+        return 0  # nothing can exist yet (e.g. before FUNDING_START); Binance rejects start > end
     written = 0
     cursor = _ms(start)
     for _ in range(MAX_PAGES):
