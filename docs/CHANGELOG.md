@@ -1,3 +1,10 @@
+# 2026-12-03 — Auto-deploy release retention (ops)
+
+- `ops/auto_deploy.sh` prunes old immutable releases and their venvs every run, keeping the current release and the 2 most recent others (`AUTO_DEPLOY_KEEP_RELEASES`); nothing building or in use is touched (audit F-31).
+- Failed or rolled-back releases never count among the kept ones.
+- Below `AUTO_DEPLOY_MIN_FREE_MB` (1024) free on the releases filesystem, it alerts CRITICAL once a day (also when up to date) and skips a pending deploy before waiting for flat, so entries are not paused.
+- Ops-only change: no bot runtime behavior changes and no new `bot_version`. Takes effect after `sudo bash ops/install_auto_deploy.sh` on the VPS.
+
 # 2026-12-03 — Closed-candle volume filter v1.14
 
 - New runtime `v1.14-closed-candle-volume`; existing trades retain their opening version.
