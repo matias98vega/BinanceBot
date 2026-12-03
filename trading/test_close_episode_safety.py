@@ -263,7 +263,7 @@ class EarlierCloseBookingTests(unittest.TestCase):
         action, _, pnl = self._manage(client, pos, events)
         self.assertEqual(action, 'closed_tp')
         expected = (futures_close.short_pnl(100.0, 101.0, 0.6)
-                    + (100.0 - 98.0) * 0.4 * (1 - config.FUTURES_FEE_RATE * 2))
+                    + (100.0 - 98.0) * 0.4 - (100.0 + 98.0) * 0.4 * config.FUTURES_FEE_RATE)
         self.assertAlmostEqual(pnl, expected, places=8)
         self.assertNotIn(futures_close.UNCONFIRMED_CLOSES_KEY, pos)
         self.assertIn('short_earlier_close_booked', [e for e, _ in events])

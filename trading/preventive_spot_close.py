@@ -11,6 +11,7 @@ import order_idempotency
 import residuals
 from quantity_integrity import format_decimal_quantity
 from spot_recovery_lock import is_spot_long_recovery_pending
+import trade_pnl
 
 
 FINAL_CLOSE_STATUSES = {
@@ -524,7 +525,7 @@ def attempt_preventive_long_spot_close(client, pos, residual_handler=None):
             )
     fill_price = evidence['fill_price']
     executed_float = float(executed)
-    pnl = (float(fill_price) - float(entry_price)) * executed_float * (1 - config.BNB_FEE_RATE * 2)
+    pnl = trade_pnl.long_net_pnl(pos, float(fill_price), executed_float)
     status = 'CONFIRMED_PREVENTIVE_CLOSE_WITH_DUST' if remaining_managed > 0 else 'CONFIRMED_PREVENTIVE_CLOSE'
     return _result(
         status, pos,

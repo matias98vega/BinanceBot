@@ -10,6 +10,7 @@ a close that may not have happened (audit F-02 and F-19).
 import time
 
 import config
+import trade_pnl
 
 CLOSED = 'closed'
 FAILED = 'failed'
@@ -20,7 +21,7 @@ CONFIRM_ATTEMPTS = 3
 
 
 def short_pnl(entry, fill, qty):
-    return (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+    return trade_pnl.short_net_pnl(entry, fill, qty)
 
 
 def short_amount(client, symbol):

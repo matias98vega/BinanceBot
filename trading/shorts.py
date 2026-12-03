@@ -9,6 +9,7 @@ import urllib.error as _ue
 sys.path.insert(0, os.path.dirname(__file__))
 import utils, config, capital_manager, decision_timeline, binance_client, pre_entry_safety_gate, futures_close
 import order_idempotency
+import trade_pnl
 
 BINANCE = binance_client.get_default_client()
 
@@ -461,7 +462,7 @@ def manage_short(pos, state):
         # the current price (audit F-28).
         earlier_pnl, earlier_executed = _settle_earlier_closes_on_flat(pos)
         remaining = max(float(qty or 0) - earlier_executed, 0.0)
-        pnl = (entry - price_now) * remaining * (1 - config.FUTURES_FEE_RATE * 2)
+        pnl = trade_pnl.short_net_pnl(entry, price_now, remaining)
         # The position is gone: cancel whichever protection is still live
         # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
         _cancel_short_protections(pos)
@@ -499,7 +500,7 @@ def manage_short(pos, state):
     if not sl_order_id and price_now >= sl:
         # Guardian software: SL nativo no existe o fue cancelado
         if pos.get('dry_run'):
-            pnl = (pos['entry_price'] - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+            pnl = trade_pnl.short_net_pnl(pos['entry_price'], price_now, qty)
             return 'closed_sl', price_now, pnl
         status, pnl = _close_short_market(sym, qty, entry, price_now, pos=pos)
         if status != futures_close.CLOSED:

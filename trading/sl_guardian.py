@@ -10,6 +10,7 @@ import utils, config, decision_timeline, binance_client, futures_close, risk_boo
 from quantity_integrity import format_decimal_quantity
 from spot_recovery_lock import is_spot_long_recovery_pending
 from analytics import AnalyticsLogger
+import trade_pnl
 
 ANALYTICS = AnalyticsLogger()
 BINANCE = binance_client.get_default_client()
@@ -99,7 +100,7 @@ def _run():
                             details={'price': price, 'sl': sl, 'closed_qty': closed_qty},
                             related_trade_id=pos.get('id'),
                         )
-                        pnl = (price - entry) * closed_qty if close_status == 'closed' else 0.0
+                        pnl = trade_pnl.long_net_pnl(pos, price, closed_qty) if close_status == 'closed' else 0.0
                         triggered.append((pos.get('id'), sym, 'long', price, pnl))
                     else:
                         decision_timeline.record_guardian_event(
@@ -218,7 +219,7 @@ def _run():
                             pnl = futures_close.short_pnl(entry, price, filled_qty)
                         else:
                             remaining = max(float(qty or 0) - earlier_qty, 0.0)
-                            pnl = (entry - price) * remaining * (1 - config.FUTURES_FEE_RATE * 2)
+                            pnl = trade_pnl.short_net_pnl(entry, price, remaining)
                         pnl += earlier_pnl
                         decision_timeline.record_guardian_event(
                             'guardian_state_cleanup',

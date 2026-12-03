@@ -346,7 +346,8 @@ class PreventiveSpotCloseTests(unittest.TestCase):
 
         result = self.close(client, pos)
 
-        expected = (80 - 100) * result['executed_quantity'] * (1 - config.BNB_FEE_RATE * 2)
+        qty = result['executed_quantity']
+        expected = (80 - 100) * qty - (80 + 100) * qty * config.SPOT_FEE_RATE
         self.assertEqual(80.0, result['fill_price'])
         self.assertAlmostEqual(expected, result['pnl'])
 

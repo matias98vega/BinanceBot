@@ -277,6 +277,39 @@ def register_realized_pnl(amount, asset='USDT', source='bot', description=None,
     return record_movement(TYPE_REALIZED_PNL, amount, asset, source, description, reference_id, metadata, timestamp, ledger_file)
 
 
+_PRODUCTION_LEDGER_FILE = DEFAULT_LEDGER_FILE
+
+
+def register_trade_close(trade_id, pnl_usdt, symbol=None, side=None, closed_at=None,
+                         ledger_file=None):
+    """Book a closed trade's net PnL in the ledger once (audit F-33).
+
+    Idempotent by trade id; test processes never write the real ledger.
+    Returns the stored record, the existing one, or None when skipped.
+    """
+    import offline_guard
+    ledger_file = ledger_file or DEFAULT_LEDGER_FILE
+    amount = _float_or_none(pnl_usdt)
+    if not trade_id or amount is None:
+        return None
+    if offline_guard.production_write_blocked(ledger_file, _PRODUCTION_LEDGER_FILE):
+        logging.warning('capital ledger trade close skipped in test process path=%s', ledger_file)
+        return None
+    reference_id = f'trade-close:{trade_id}'
+    existing = _matching_reference(ledger_file, reference_id)
+    if existing:
+        return existing[0]
+    return record_movement(
+        TYPE_REALIZED_PNL, round(amount, 8), asset='USDT', source='bot',
+        description=f'trade close {symbol or ""} {side or ""}'.strip(),
+        reference_id=reference_id,
+        metadata={'related_trade_id': trade_id, 'direction': side,
+                  'wallet': 'SPOT' if str(side or '').upper() == 'LONG' else 'FUTURES',
+                  'pnl_basis': 'net_estimated_fees_v1'},
+        timestamp=closed_at, ledger_file=ledger_file,
+    )
+
+
 def _decimal(value, field):
     try:
         return Decimal(str(value))

@@ -117,7 +117,8 @@ class ExitRecoveryProtectionTests(unittest.TestCase):
         self.assertTrue(pos['partial_taken'])
         self.assertEqual(pos['quantity'], 5.0)
         self.assertEqual(pos['oco_order_list_id'], '222')
-        self.assertEqual(state['total_pnl_usdt'], 5.0)
+        # Net of the estimated fees on both sides (audit F-34).
+        self.assertEqual(state['total_pnl_usdt'], round(5.0 - (11.0 + 10.0) * 5.0 * 0.001, 4))
         analytics.log_trade_close.assert_called_once()
         client.spot_signed.assert_not_called()
 
