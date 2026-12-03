@@ -121,8 +121,8 @@ class BinanceClient:
     def my_trades(self, params):
         return self.spot_signed('GET', '/api/v3/myTrades', params)
 
-    def clean_dust(self, dry_run=True):
-        return utils.clean_dust(dry_run)
+    def clean_dust(self, dry_run=True, exclude_assets=None):
+        return utils.clean_dust(dry_run, exclude_assets=exclude_assets)
 
 
 _DEFAULT_CLIENT = BinanceClient()

@@ -61,8 +61,11 @@ DIVERSIFY_RISK_3      = 0.30  # % por posición cuando hay 3 simultáneas
 LONG_ENTRIES_PAUSED = True
 
 # ── Limpieza de polvo (dust) ────────────────────────────────────────────────────
-AUTO_CLEAN_DUST      = _env_bool('AUTO_CLEAN_DUST', False)  # conversion real desactivada salvo habilitacion explicita
-DUST_CLEAN_DRY_RUN   = _env_bool('DUST_CLEAN_DRY_RUN', True)   # simular limpieza aunque AUTO_CLEAN_DUST este habilitado
+# Conversión semanal real de polvo a BNB, aprobada por el operador el 2026-12-03
+# (audit F-35). El .env puede desactivarla (AUTO_CLEAN_DUST=false) o volverla
+# simulación (DUST_CLEAN_DRY_RUN=true). Nunca toca monedas de una posición seguida.
+AUTO_CLEAN_DUST      = _env_bool('AUTO_CLEAN_DUST', True)
+DUST_CLEAN_DRY_RUN   = _env_bool('DUST_CLEAN_DRY_RUN', False)
 DUST_CLEAN_DAY        = 0     # día de la semana para limpiar polvo (0=lunes)
 DUST_MIN_VALUE_USD    = 0.10  # no convertir si el total de polvo es menor a este valor
 DUST_PROTECTED        = {'USDT', 'USDC', 'BNB'}  # nunca convertir estos activos

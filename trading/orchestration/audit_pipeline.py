@@ -345,7 +345,12 @@ def maybe_clean_dust(state, binance, out_fn):
     else:
         logging.warning('DUST CLEAN EXECUTE')
 
-    assets, msg = binance.clean_dust(dry_run=dust_dry_run)
+    tracked = {
+        str(p.get('symbol') or '')[:-4]
+        for p in state.get('positions', [])
+        if p.get('direction') == 'long' and str(p.get('symbol') or '').endswith('USDT')
+    }
+    assets, msg = binance.clean_dust(dry_run=dust_dry_run, exclude_assets=tracked)
     if assets:
         logging.warning('DUST CLEAN RESULT assets=%s dry_run=%s message=%s', assets, dust_dry_run, msg)
         out_fn(f'🧹 Polvo: {msg}')
@@ -355,7 +360,7 @@ def maybe_clean_dust(state, binance, out_fn):
         state['dust_in_progress'] = True
     elif 'Rate limit' in msg:
         pass
-    elif 'Sin polvo' in msg or 'insuficiente' in msg:
+    elif 'Sin polvo' in msg or 'insuficiente' in msg or 'Ningún activo' in msg:
         state['last_dust_clean'] = now
         state['dust_in_progress'] = False
         if nueva_semana:

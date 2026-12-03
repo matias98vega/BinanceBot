@@ -83,7 +83,7 @@ class BinanceClientTests(unittest.TestCase):
     @patch('utils.clean_dust', return_value=(['BNB'], 'ok'))
     def test_clean_dust_reuses_utils_with_identical_flag(self, clean_dust):
         self.assertEqual(self.client.clean_dust(dry_run=False), (['BNB'], 'ok'))
-        clean_dust.assert_called_once_with(False)
+        clean_dust.assert_called_once_with(False, exclude_assets=None)
 
     @patch('utils.fut_signed')
     def test_errors_propagate_unchanged(self, fut_signed):

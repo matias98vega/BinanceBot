@@ -45,7 +45,7 @@ class DustCleaningTests(unittest.TestCase):
              self.assertLogs(level='WARNING') as logs:
             audit_pipeline.maybe_clean_dust(state, binance, out)
 
-        binance.clean_dust.assert_called_once_with(dry_run=True)
+        binance.clean_dust.assert_called_once_with(dry_run=True, exclude_assets=set())
         send_alert.assert_not_called()
         self.assertIn('DUST CLEAN DRY RUN', '\n'.join(logs.output))
 
@@ -63,7 +63,7 @@ class DustCleaningTests(unittest.TestCase):
              self.assertLogs(level='WARNING') as logs:
             audit_pipeline.maybe_clean_dust(state, binance, out)
 
-        binance.clean_dust.assert_called_once_with(dry_run=False)
+        binance.clean_dust.assert_called_once_with(dry_run=False, exclude_assets=set())
         send_alert.assert_called_once()
         self.assertIn('DUST CLEAN EXECUTE', '\n'.join(logs.output))
 
@@ -78,7 +78,7 @@ class DustCleaningTests(unittest.TestCase):
              patch.object(config, 'DRY_RUN', True):
             audit_pipeline.maybe_clean_dust(state, binance, Mock())
 
-        binance.clean_dust.assert_called_once_with(dry_run=False)
+        binance.clean_dust.assert_called_once_with(dry_run=False, exclude_assets=set())
 
     def test_clean_dust_default_is_safe_dry_run(self):
         with patch('utils.get_spot_account', return_value={'balances': []}), \
@@ -106,6 +106,60 @@ class DustCleaningTests(unittest.TestCase):
         self.assertEqual(assets, ['SOL'])
         self.assertNotIn('BNB', msg)
         spot_signed.assert_not_called()
+
+
+class DustCleaningEnabledTests(unittest.TestCase):
+    """Operator-approved weekly conversion (audit F-35)."""
+
+    def _price_response(self, prices):
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = __import__('json').dumps(prices).encode()
+        return response
+
+    def test_defaults_convert_for_real_unless_env_disables(self):
+        with open(os.path.join(os.path.dirname(__file__), 'config.py'), encoding='utf-8') as f:
+            source = f.read()
+        self.assertIn("AUTO_CLEAN_DUST      = _env_bool('AUTO_CLEAN_DUST', True)", source)
+        self.assertIn("DUST_CLEAN_DRY_RUN   = _env_bool('DUST_CLEAN_DRY_RUN', False)", source)
+        with patch.dict(os.environ, {'AUTO_CLEAN_DUST': 'false'}):
+            self.assertFalse(config._env_bool('AUTO_CLEAN_DUST', True))
+
+    def test_tracked_position_coins_are_never_converted(self):
+        account = {'balances': [
+            {'asset': 'SOL', 'free': '0.02', 'locked': '0'},
+            {'asset': 'NEAR', 'free': '0.4', 'locked': '0'},
+        ]}
+        prices = [{'symbol': 'SOLUSDT', 'price': '100'}, {'symbol': 'NEARUSDT', 'price': '3'}]
+        with patch('utils.get_spot_account', return_value=account), \
+             patch('urllib.request.urlopen', return_value=self._price_response(prices)), \
+             patch('utils.spot_signed') as spot_signed:
+            assets, _ = utils.clean_dust(dry_run=True, exclude_assets={'SOL'})
+        self.assertEqual(['NEAR'], assets)
+        spot_signed.assert_not_called()
+
+    def test_scheduler_excludes_open_long_assets(self):
+        state = {'last_dust_clean': 0, 'last_dust_conversion': 0,
+                 'positions': [{'symbol': 'SOLUSDT', 'direction': 'long'},
+                               {'symbol': 'ETHUSDT', 'direction': 'short'}]}
+        binance = Mock()
+        binance.clean_dust.return_value = ([], 'Sin polvo para convertir')
+        with patch.object(config, 'AUTO_CLEAN_DUST', True), \
+             patch.object(config, 'DUST_CLEAN_DRY_RUN', False), \
+             patch.object(config, 'DUST_CLEAN_DAY', time.gmtime().tm_wday):
+            audit_pipeline.maybe_clean_dust(state, binance, Mock())
+        binance.clean_dust.assert_called_once_with(dry_run=False, exclude_assets={'SOL'})
+
+    def test_nothing_convertible_ends_the_weekly_run(self):
+        state = {'last_dust_clean': 0, 'last_dust_conversion': 0, 'dust_in_progress': True}
+        binance = Mock()
+        binance.clean_dust.return_value = ([], 'Ningún activo pudo convertirse en este ciclo')
+        with patch.object(config, 'AUTO_CLEAN_DUST', True), \
+             patch.object(config, 'DUST_CLEAN_DRY_RUN', False):
+            audit_pipeline.maybe_clean_dust(state, binance, Mock())
+        self.assertFalse(state['dust_in_progress'])
+        self.assertGreater(state['last_dust_clean'], 0)
 
 
 if __name__ == '__main__':

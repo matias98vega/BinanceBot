@@ -1101,7 +1101,7 @@ def get_max_long_positions(usdt_free):
     return 1
 
 
-def clean_dust(dry_run=True):
+def clean_dust(dry_run=True, exclude_assets=None):
     """
     Convierte activos residuales (polvo) a BNB via /sapi/v1/asset/dust.
     Solo convierte si el valor total supera DUST_MIN_VALUE_USD.
@@ -1136,6 +1136,9 @@ def clean_dust(dry_run=True):
         if total < 0.00001:
             continue
         if asset in config.DUST_PROTECTED:
+            continue
+        # Coins of a position the bot still tracks are never converted (F-35).
+        if exclude_assets and asset in exclude_assets:
             continue
 
         sym = asset + 'USDT'
