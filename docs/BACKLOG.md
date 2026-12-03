@@ -18,7 +18,6 @@ Este backlog agrupa trabajo pendiente. No implica autorizacion para modificar es
 | Ampliar cobertura de Decision Timeline | Media | Media | Registrar filtros finos y motivos adicionales sin depender de journalctl |
 | Implementar PaperBinanceClient | Media | Alta | Simular ordenes sin riesgo operativo |
 | Implementar ShadowBinanceClient | Media | Alta | Comparar comportamiento alternativo sin afectar live |
-| Retirar o migrar `auto_loop.py` legacy | Media | Alta | Eliminar stack Binance standalone fuera del bot modular |
 | Polling de balance post-fill para Long Spot | Media | Media | Reducir carreras tras compra Spot |
 | Auditoria de permisos API en setup | Media | Baja | Detectar claves sin permisos adecuados |
 | Playbooks de recuperacion manual | Media | Baja | Reducir improvisacion ante fallos |
@@ -28,6 +27,7 @@ Este backlog agrupa trabajo pendiente. No implica autorizacion para modificar es
 | Enriquecer Trade Inspector con mas motivos de filtros | Media | Media | Explicar mejor rechazos y cambios relevantes |
 | Validar fallback Guardian tras rechazo de SL nativo | Media | Media | Confirmar proteccion software antes de clasificar alertas |
 | Validar completitud del Feature Store | Media | Media | Medir campos faltantes antes de usarlo en aprendizaje |
+| Retirar `auto_loop.py` legacy junto con las tablas de `ops/deploy_spot_safety.py` que lo referencian | Baja | Media | Código muerto: verificado 2026-12-03 en el VPS que no está en cron (usuario ni root), systemd ni procesos, y su estado `/root/.openclaw/...` no existe. Borrarlo exige tocar los hashes y tests del chequeo legacy que corre en cada deploy y `trading/test_quantity_integrity.py`, que lo lee |
 
 ## UI
 
