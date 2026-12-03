@@ -55,7 +55,7 @@ Severidad:
 | F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
 | F-22 | Baja | ABIERTO | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
 | F-23 | Media | ABIERTO | Creación de OCO de protección sin id idempotente |
-| F-24 | Crítica | RESUELTO (PR pendiente de merge) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
+| F-24 | Crítica | RESUELTO (mergeado; deploy pendiente) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
 | F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
@@ -491,7 +491,7 @@ reintentar, con el mismo patrón de `order_idempotency`.
 
 ## F-24 — Parcial LONG con comisión en el activo base queda trabado y sin protección
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #7](https://github.com/matias98vega/BinanceBot/pull/7); deploy pendiente)
 - **Archivo:** `trading/partial_spot_long.py` (`attempt_partial_long_spot`,
   `reconcile_pending_partial_long_spot`).
 - **Origen:** incidente en producción, detectado el 2026-12-03 en el VPS.
@@ -530,9 +530,15 @@ que espera cero posiciones.
   activo base y filtra `myTrades` por `orderId`.
 - **Versionado:** incluido en `v1.9-idempotent-entry-orders`, todavía no
   desplegada.
-- **Posición actual:** no se destraba sola con la v1.7 en producción y, a su
-  vez, impide desplegar la corrección. Requiere una acción puntual autorizada
-  por el operador.
+- **Posición afectada (resuelta el 2026-12-03):** no podía destrabarse sola con
+  la v1.7 y a su vez impedía desplegar la corrección. Con autorización
+  explícita del operador ("sí, vendé BNB"), la sesión del VPS ejecutó
+  `ops/oneoff/2026-12-03_close_stuck_bnb_long.py`: bajo el lock del bot, con
+  pasada en seco previa y backup de `state.json`, vendió 0.017 BNB a mercado
+  (orden 13140714016, fill 563.49, `FILLED`) y cerró la posición en el estado y
+  en analytics con `exit_reason=OPERATOR_RECOVERY_CLOSE`. Resultado neto del
+  trade completo (parcial + cierre, comisiones en BNB descontadas): +0.0646
+  USDT. Backup: `/home/binancebot/backups/state-before-bnbfix-1796263987.json`.
 
 ## F-25 — El vaciado previo al deploy no se ve en Telegram ni en BotState
 
@@ -574,3 +580,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-03 | [PR #6](https://github.com/matias98vega/BinanceBot/pull/6) | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |
 | 2026-12-03 | F-24 | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Parcial LONG con comisión en el activo base: reconciliación correcta en vez de bloqueo sin protección |
 | 2026-12-03 | F-12 (mitigación) | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Vaciado de entradas mientras un deploy espera cero exposición |
+| 2026-12-03 | F-24 (posición) | acción del operador | Cierre autorizado de `long_BNBUSDT_1796142975` (0.017 BNB a 563.49, +0.0646 USDT netos) |
