@@ -108,6 +108,14 @@ def _limit_decisions(records):
 def _store_decisions(side, records):
     LAST_DECISION_CANDIDATES[side] = _limit_decisions(records)
 
+
+def mark_accepted_decision_rejected(side, symbol, reason):
+    """Relabel an 'accepted' candidate that the cycle did not open (audit S-05)."""
+    for record in LAST_DECISION_CANDIDATES.get(side, []):
+        if record.get('symbol') == symbol and record.get('decision') == 'accepted':
+            record['decision'] = 'rejected'
+            record['reason'] = reason
+
 def _check_oversold_for_short(closes, highs, lows):
     """
     Detecta si el precio lleva una caída sostenida antes de entrar short.

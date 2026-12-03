@@ -52,6 +52,14 @@ DIVERSIFY_THRESHOLD_2 = 50.0  # por encima de este capital total: hasta 3 posici
 DIVERSIFY_RISK_2      = 0.45  # % por posición cuando hay 2 simultáneas
 DIVERSIFY_RISK_3      = 0.30  # % por posición cuando hay 3 simultáneas
 
+# ── Pausa de entradas LONG ──────────────────────────────────────────────────────
+# Aprobada por el operador el 2026-12-03 (audit S-05): los LONG Spot perdieron en
+# neto mientras el PnL registrado los mostraba en ganancia. El ciclo sigue
+# escaneando y registra cada señal LONG como rechazada, sin abrir posiciones.
+# Las posiciones LONG ya abiertas se siguen gestionando. Reanudar requiere una
+# nueva bot_version.
+LONG_ENTRIES_PAUSED = True
+
 # ── Limpieza de polvo (dust) ────────────────────────────────────────────────────
 AUTO_CLEAN_DUST      = _env_bool('AUTO_CLEAN_DUST', False)  # conversion real desactivada salvo habilitacion explicita
 DUST_CLEAN_DRY_RUN   = _env_bool('DUST_CLEAN_DRY_RUN', True)   # simular limpieza aunque AUTO_CLEAN_DUST este habilitado

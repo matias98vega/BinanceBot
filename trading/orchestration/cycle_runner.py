@@ -29,6 +29,7 @@ import utils
 
 PREVENTIVE_BTC_RISE_CLOSE_SHORTS_EVENT = 'preventive_btc_rise:close_shorts'
 PREVENTIVE_BTC_FALL_CLOSE_LONGS_EVENT = 'preventive_btc_fall:close_longs'
+LONG_PAUSED_REASON = 'LONG entries paused by operator (audit S-05)'
 
 
 def sync_preventive_telegram_alert(close_shorts, close_longs, message):
@@ -534,7 +535,19 @@ class CycleRunner:
             best_long, descarte_long = market.scan_longs(btc_ctx, excluded_symbols=excluded)
             utils.log_analysis('long', best_long, descarte_long)
 
-            if best_long:
+            if best_long and getattr(config, 'LONG_ENTRIES_PAUSED', False):
+                # Operator pause (audit S-05): record the signal that would have
+                # been taken so its counterfactual can be measured, open nothing.
+                self.out(f'⏸️ LONG pausado por el operador: {best_long["symbol"]} score={best_long["score"]} (no se abre)')
+                market.mark_accepted_decision_rejected('long', best_long.get('symbol'), LONG_PAUSED_REASON)
+                try:
+                    decision_timeline.record_signal_rejected(
+                        best_long.get('symbol'), 'LONG', LONG_PAUSED_REASON,
+                        cycle_id=cycle_id, details=best_long,
+                    )
+                except Exception:
+                    pass
+            elif best_long:
                 self.out(f'🔍 Candidato LONG: {best_long["symbol"]} score={best_long["score"]} RSI={best_long["rsi"]:.0f} reasons={best_long["reasons"]}')
                 try:
                     decision_timeline.record_signal_evaluated(

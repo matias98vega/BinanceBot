@@ -1,3 +1,11 @@
+# 2026-12-03 — LONG entry pause v1.15
+
+- New runtime `v1.15-long-entry-pause`; existing trades retain their opening version.
+- Behavioral capability `long-entry-pause-v1` is anchored to commit `3384b09b969d5163f3a90733e4d12c26882934dd`.
+- Operator-approved S-05: new LONG entries are paused (`config.LONG_ENTRIES_PAUSED`). When the cycle would otherwise scan LONGs (LONG capacity from Spot capital and no other pause), it records the best LONG candidate as a rejected signal with its score (`LONG entries paused by operator (audit S-05)`) and relabels it 'rejected' in the decision snapshot. Open LONG positions, rebalance, SHORT entries, scoring, sizing and TP/SL are unchanged. BotState shows "LONG pausado por el operador".
+- Data note: from v1.15 the LONG/SHORT trade mix reflects the pause; compare sides by `bot_version`, and use the rejected LONG signals for the counterfactual.
+- Opened F-33 (capital ledger never receives realized PnL), F-34 (recorded trade PnL is gross and, for LONG Spot, does not match exchange fills) and F-35 (Telegram capital ignores Spot coins), with evidence from read-only Binance queries.
+
 # 2026-12-03 — ENOSPC hardening (F-31 follow-up, F-32)
 
 - `ops/auto_deploy.sh` also prunes the deploy work dirs left in `/var/tmp`: every `binancebot-candidate-validation-*` sandbox and all but the 3 newest `binancebot-immutable-deploy-*` dirs, never while a deploy runs or a process uses them.

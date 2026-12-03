@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.14-closed-candle-volume'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.15-long-entry-pause'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -415,12 +415,14 @@ VERSION_HISTORY = [
         'version': 'v1.14-closed-candle-volume',
         'label': 'Closed-candle volume filter',
         'started_at': '2026-12-03T18:00:37Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T21:54:47Z',
         'capabilities': [
             'The relative volume filter uses the last closed 1h candle (operator-approved S-01)',
             'Orphans with an unknown protective OCO outcome are tracked so the cycle adopts or re-places the OCO',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'Recorded trade PnL is gross of commissions and, for LONG Spot, does not match the exchange fills; the capital ledger never receives realized PnL (audits F-33, F-34); also present in earlier versions',
+        ],
         'limitations': [
             'Applies to future cycles; historical trades are immutable and keep their opening version',
             'The volume threshold, sizing, leverage and TP/SL levels are unchanged',
@@ -430,6 +432,27 @@ VERSION_HISTORY = [
             'Volume filter biased by the partial candle (audit S-01)',
             'Unknown OCO outcome in the orphan audit (audit F-30)',
         ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.15-long-entry-pause',
+        'label': 'LONG entry pause',
+        'started_at': '2026-12-03T21:54:47Z',
+        'ended_at': None,
+        'capabilities': [
+            'New LONG entries are paused by operator decision (audit S-05); when the cycle would have scanned LONGs, the best candidate is recorded as rejected with its score',
+            'Open LONG positions, rebalance and SHORT entries keep their previous behavior',
+        ],
+        'known_bugs': [
+            'Recorded trade PnL is gross of commissions and, for LONG Spot, does not match the exchange fills; the capital ledger never receives realized PnL (audits F-33, F-34)',
+        ],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version',
+            'Strategy, scoring, sizing, leverage and TP/SL levels are unchanged',
+            'With longs paused, capital the rebalance moves to Spot stays idle',
+        ],
+        'fixes': [],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',
     },
