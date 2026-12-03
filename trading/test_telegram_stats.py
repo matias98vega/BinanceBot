@@ -623,7 +623,7 @@ class TelegramStatsTests(unittest.TestCase):
              patch.object(telegram_commands, '_server_uptime', return_value='N/A'):
             text = telegram_commands._render_page('system')['text']
 
-        self.assertIn('Bot version: v1.11-protective-order-idempotency', text)
+        self.assertIn('Bot version: v1.12-approved-risk-guards', text)
         self.assertIn('Strategy version: current', text)
         self.assertIn('Schema version: v1', text)
 
