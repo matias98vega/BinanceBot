@@ -56,7 +56,8 @@ export AUTO_DEPLOY_BACKOFF_BASE_SECONDS=0
 export AUTO_DEPLOY_DRAIN_FLAG="$TMP/drain"
 export STUB_RESULT=IMMUTABLE_RELEASE_DEPLOYED
 export AUTO_DEPLOY_RELEASES_ROOT="$TMP/releases" AUTO_DEPLOY_VENVS_ROOT="$TMP/venvs"
-mkdir -p "$TMP/releases" "$TMP/venvs"
+export AUTO_DEPLOY_PROC_ROOT="$TMP/proc"
+mkdir -p "$TMP/releases" "$TMP/venvs" "$TMP/proc"
 
 run() { bash -c 'source "$1"; main' _ "$AUTO_DEPLOY" 2>&1; }
 calls() { [[ -f "$STUB_CALLS" ]] && wc -l < "$STUB_CALLS" | tr -d ' ' || printf 0; }
@@ -236,5 +237,59 @@ T13="$(new_commit feature13)"
 out="$(STUB_RESULT=KILLED STUB_PRINT='[PAUSE] 2026-12-03T00:00:00Z Short cutover pause' run)"
 [[ "$out" == *code=NO_RESULT_RC_* && "$out" == *outcome=failed* ]] || fail "A19 killed in cutover: $out"
 pass "A19 killed during cutover fails closed"
+
+# A20 the whole unit was killed mid-deploy (systemd OOM policy): the next run
+# books the attempt, retries, and gives up after a bounded number of deaths.
+T14="$(new_commit feature14)"
+for i in 1 2; do
+  printf '%s\n' "$(sed -n '1p' "$TMP/release/.release-commit")" > "$TMP/state/inflight-$T14"
+  printf '[PREPARE] validating\n' > "$TMP/state/inflight-$T14.log"
+  mkdir -p "$TMP/releases/$T14.building"
+  out="$(run)"
+  [[ "$out" == *DEPLOY_INTERRUPTED_BEFORE_CUTOVER*outcome=retry* && ! -e "$TMP/state/failed-$T14" ]] || fail "A20 death $i: $out"
+  [[ ! -e "$TMP/state/inflight-$T14" && ! -e "$TMP/releases/$T14.building" ]] || fail "A20 cleanup $i"
+done
+printf '%s\n' "$(sed -n '1p' "$TMP/release/.release-commit")" > "$TMP/state/inflight-$T14"
+before="$(calls)"
+out="$(run)"
+[[ "$out" == *outcome=failed* && -e "$TMP/state/failed-$T14" && "$(calls)" == "$before" ]] || fail "A20 bounded: $out"
+[[ "$(notifies 'Deploy interrumpido')" -ge 1 ]] || fail "A20 not notified"
+pass "A20 unit killed mid-deploy is counted and bounded"
+
+# A21 a unit killed after the cutover pause started is never retried.
+T15="$(new_commit feature15)"
+printf '%s\n' "$(sed -n '1p' "$TMP/release/.release-commit")" > "$TMP/state/inflight-$T15"
+printf '[PAUSE] 2026-12-03T00:00:00Z pause\n' > "$TMP/state/inflight-$T15.log"
+before="$(calls)"
+out="$(run)"
+[[ "$out" == *DEPLOY_DIED_DURING_CUTOVER* && -e "$TMP/state/failed-$T15" && "$(calls)" == "$before" ]] || fail "A21: $out"
+pass "A21 unit killed during cutover fails closed"
+
+# A22 a running deploy (or a process inside a leftover) blocks the cleanup.
+T16="$(new_commit feature16)"
+mkdir -p "$TMP/releases/$T16.building" "$TMP/proc/4242"
+printf 'bash\0/home/binancebot/BinanceBot/ops/deploy_immutable_release.sh\0' > "$TMP/proc/4242/cmdline"
+before="$(calls)"
+out="$(run)"
+[[ "$out" == *SKIP_DEPLOY_ACTIVITY* && -d "$TMP/releases/$T16.building" && "$(calls)" == "$before" ]] || fail "A22 running: $out"
+printf 'less\0/home/binancebot/BinanceBot/ops/deploy_immutable_release.sh\0' > "$TMP/proc/4242/cmdline"
+out="$(run)"
+[[ "$out" == *CLEANED_INTERRUPTED_CANDIDATE* ]] || fail "A22 a pager is not a deploy: $out"
+rm -rf "$TMP/proc/4242"
+pass "A22 running deploy blocks the cleanup, a pager does not"
+
+# A23 a deploy script that never ran is not mistaken for an interruption.
+T17="$(new_commit feature17)"
+out="$(AUTO_DEPLOY_DEPLOY_SCRIPT="$TMP/missing.sh" run)"
+[[ "$out" == *code=NO_RESULT_RC_127* && "$out" == *outcome=failed* ]] || fail "A23: $out"
+pass "A23 missing deploy script fails closed"
+
+# A24 leftovers of an older commit and a venv renamed before its release are swept.
+T18="$(new_commit feature18)"
+mkdir -p "$TMP/releases/oldcommit.building" "$TMP/venvs/oldcommit2" "$TMP/releases/oldcommit2.building" "$TMP/venvs/$BASE"
+out="$(run)"
+[[ ! -e "$TMP/releases/oldcommit.building" && ! -e "$TMP/venvs/oldcommit2" && ! -e "$TMP/releases/oldcommit2.building" ]] || fail "A24 sweep: $out"
+[[ -d "$TMP/venvs/$BASE" ]] || fail "A24 a finished venv without leftovers is kept"
+pass "A24 older leftovers and half-renamed venvs are swept"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"
