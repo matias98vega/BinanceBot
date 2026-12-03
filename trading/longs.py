@@ -397,7 +397,7 @@ def manage_long(pos, state):
             oco_status = BINANCE.spot_signed('GET', '/api/v3/orderList', {'orderListId': int(oco_id)})
             list_status = oco_status.get('listOrderStatus', '')
 
-            if list_status in ('ALL_DONE', 'FILLED'):
+            if list_status in ('ALL_DONE', 'FILLED', 'REJECT'):
                 # Determinar si fue TP o SL
                 for o in oco_status.get('orders', []):
                     order_detail = BINANCE.spot_signed('GET', '/api/v3/order', {
@@ -414,6 +414,11 @@ def manage_long(pos, state):
                             return 'closed_sl', fill_price, pnl
                         else:
                             return 'closed_tp', fill_price, pnl
+                # Audit F-26: the list is finished but no leg filled (cancelled
+                # by a failed trailing replace, manually or by the exchange).
+                # The LONG is unprotected: forget the dead id and re-place.
+                _forget_dead_oco(pos, oco_id, list_status)
+                return _recolocar_oco(pos, state)
 
             elif list_status == 'EXECUTING':
                 pass  # normal, sigue activo
@@ -477,9 +482,54 @@ def manage_long(pos, state):
                 pos['trail_peak'] = new_peak
                 return 'updated', price_now, 0
             except Exception as e:
-                pass
+                _handle_failed_trailing_replace(pos, sym, oco_id, new_sl, e)
 
     return 'hold', price_now, 0
+
+
+def _oco_list_status(oco_id):
+    """Return the exchange listOrderStatus for an OCO, or None if unknown."""
+    try:
+        status = BINANCE.spot_signed('GET', '/api/v3/orderList', {'orderListId': int(oco_id)})
+        return str(status.get('listOrderStatus') or '') or None
+    except Exception:
+        return None
+
+
+def _forget_dead_oco(pos, oco_id, list_status):
+    sym = pos.get('symbol')
+    pos['oco_order_list_id'] = ''
+    pos['oco_order_ids'] = []
+    decision_timeline.record_protection_event(
+        'oco_missing', sym, 'LONG',
+        f'OCO {oco_id} de {sym} terminada sin ejecucion ({list_status}); se recoloca la proteccion',
+        level='CRITICAL', details={'oco_order_list_id': str(oco_id), 'list_status': list_status},
+        related_trade_id=pos.get('id'),
+    )
+
+
+def _handle_failed_trailing_replace(pos, sym, oco_id, new_sl, error):
+    """Trailing cancelled the OCO but the replacement failed (audit F-26).
+
+    Keep the old id only while the exchange confirms that OCO is still live
+    (for example the cancel itself failed). Otherwise clear it so the Guardian
+    software SL covers the LONG at once and the next cycle re-places the OCO.
+    """
+    list_status = _oco_list_status(oco_id)
+    still_live = list_status == 'EXECUTING'
+    if not still_live and list_status is not None:
+        _forget_dead_oco(pos, oco_id, list_status)
+    detail = 'OCO anterior sigue activa' if still_live else (
+        'LONG sin OCO; el Guardian cubre el SL y el proximo ciclo recoloca'
+        if list_status is not None else 'estado de la OCO anterior desconocido; se reverifica el proximo ciclo')
+    decision_timeline.record_protection_event(
+        'trailing_oco_replace_failed', sym, 'LONG',
+        f'Trailing {sym}: fallo la nueva OCO (SL {new_sl}): {error}',
+        level='CRITICAL', details={'old_oco_order_list_id': str(oco_id), 'old_list_status': list_status,
+                                   'new_sl': new_sl, 'error': str(error)},
+        related_trade_id=pos.get('id'),
+    )
+    utils.send_alert(f'\U0001f6a8 Trailing {sym}: fallo la nueva OCO con SL {new_sl}. {detail}.')
 
 
 def _cancel_oco(symbol, oco_id):
