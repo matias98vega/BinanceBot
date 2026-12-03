@@ -27,7 +27,37 @@ root de `ops/auto_deploy.sh`) cada 10 minutos. En cada corrida:
 | `IMMUTABLE_RELEASE_DEPLOYED` | Avisa "Deploy completado". |
 | `BLOCKED_PRE_CUTOVER` | No cambió nada; reintenta con espera creciente (10 min, 20, 40… hasta 6 h). Avisa la primera vez y otra vez al sexto intento. |
 | `DEPLOY_FAILED_BEFORE_CUTOVER` | No cambió nada; reintenta con la misma espera, hasta 3 veces, y después lo trata como fallido. |
+| Muerto por una señal sin resultado, antes de la pausa de cutover (por ejemplo, por falta de memoria) | Se registra como `DEPLOY_INTERRUPTED_BEFORE_CUTOVER` y se trata igual que la fila anterior. |
+| Muerto después de empezar la pausa de cutover | Fallido, con aviso CRITICAL ("Deploy interrumpido"): los servicios pueden haber quedado detenidos. |
 | Cualquier otro (rollback, bloqueo estructural, resultado desconocido) | Marca el commit como fallido, avisa CRITICAL y **no lo reintenta**. Un commit nuevo en `main` vuelve a intentarse. |
+
+Antes de cada intento, el automatizador:
+
+- Deja la marca `inflight-<commit>` y la salida del deploy en
+  `/var/lib/binancebot-auto-deploy`. Si systemd mata toda la unidad, por
+  ejemplo por falta de memoria, la corrida siguiente igual cuenta el intento.
+  Mira esa salida para saber si la pausa de cutover ya había empezado.
+- Borra lo que haya dejado un intento interrumpido en
+  `/opt/binancebot/releases` y `/opt/binancebot/venvs`: los `*.building` y
+  un venv ya renombrado cuya release quedó en `.building`. Si no los borrara,
+  el deploy terminaría en `BLOCKED_INCOMPLETE_CANDIDATE_EXISTS`.
+
+Solo borra si se cumple todo esto:
+
+- es un directorio real;
+- no es la release ni el venv activos;
+- no corre ningún `bash deploy_immutable_release.sh`;
+- ningún proceso usa esas rutas: no las tiene como directorio actual,
+  ejecutable, archivo abierto, memoria mapeada ni argumento.
+
+Si un deploy está corriendo, espera a la próxima corrida. Si algo no cuadra,
+no borra nada, no despliega y avisa. Un deploy manual iniciado en el mismo
+instante no toma el lock del automatizador: no lances deploys manuales con el
+timer activo.
+
+La validación del candidato (suite completa) usa unos 150 MB. El VPS tiene
+~1 GB: evitá dejar procesos pesados, como una sesión de Claude Code, corriendo
+mientras se despliega.
 
 Los avisos usan el módulo de alertas del bot. Si las alertas de rutina están
 desactivadas o filtradas por nivel, se envían igual, directo al chat

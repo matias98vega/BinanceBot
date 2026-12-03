@@ -34,6 +34,9 @@ DRAIN_FLAG="${AUTO_DEPLOY_DRAIN_FLAG:-/run/binancebot-deploy-drain}"
 # Never pause entries for one release longer than this: a position that never
 # closes (e.g. locked in recovery) must not halt trading indefinitely.
 DRAIN_MAX_SECONDS="${AUTO_DEPLOY_DRAIN_MAX_SECONDS:-86400}"
+PROC_ROOT="${AUTO_DEPLOY_PROC_ROOT:-/proc}"
+RELEASES_ROOT="${AUTO_DEPLOY_RELEASES_ROOT:-/opt/binancebot/releases}"
+VENVS_ROOT="${AUTO_DEPLOY_VENVS_ROOT:-/opt/binancebot/venvs}"
 
 drain_on() {
   touch "$DRAIN_FLAG" 2>/dev/null && chmod 0644 "$DRAIN_FLAG" 2>/dev/null || say "DRAIN_FLAG_WRITE_FAILED"
@@ -121,6 +124,134 @@ notify_once() {
   return 0
 }
 
+# True when a deploy may still be running or a process still uses one of the
+# given paths: a shell running deploy_immutable_release.sh, or any process
+# whose cwd, exe, root, open files, memory maps or arguments reference them.
+deploy_activity() {
+  local proc name resolved fd path
+  local -a argv
+  for proc in "$PROC_ROOT"/[0-9]*; do
+    [[ -d "$proc" ]] || continue
+    [[ "${proc##*/}" == "$$" || "${proc##*/}" == "$BASHPID" ]] && continue
+    mapfile -t argv < <(tr '\0' '\n' < "$proc/cmdline" 2>/dev/null || true)
+    case "${argv[0]:-}" in
+      bash|sh|*/bash|*/sh)
+        [[ "${argv[1]:-}" == *deploy_immutable_release.sh ]] && return 0 ;;
+    esac
+    for path in "$@"; do
+      for name in cwd exe root; do
+        resolved="$(readlink "$proc/$name" 2>/dev/null || true)"
+        case "$resolved" in "$path"|"$path"/*) return 0 ;; esac
+      done
+      for fd in "$proc"/fd/*; do
+        resolved="$(readlink "$fd" 2>/dev/null || true)"
+        case "$resolved" in "$path"|"$path"/*) return 0 ;; esac
+      done
+      if [[ -r "$proc/maps" ]] && grep -Fq -- "$path" "$proc/maps" 2>/dev/null; then
+        return 0
+      fi
+      if (( ${#argv[@]} )) && printf '%s\n' "${argv[@]}" | grep -Fq -- "$path"; then
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+# A deploy interrupted before cutover (OOM killer, reboot, failed validation)
+# leaves *.building directories behind (and, if killed between its two
+# renames, a finished venv whose release is still *.building); every later
+# attempt then stops at BLOCKED_INCOMPLETE_CANDIDATE_EXISTS. They are never
+# part of the running release. Returns 0 when nothing is left, 1 when a
+# leftover cannot be removed safely, 2 when a deploy seems to be running.
+clean_interrupted_candidates() {
+  local current current_venv path commit
+  local -a leftovers=()
+  if [[ ! -L "$CURRENT_LINK" ]]; then
+    say "BLOCKED_CANDIDATE_CHECK current is not a symlink"
+    return 1
+  fi
+  current="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+  if [[ -z "$current" || ! -d "$current" ]]; then
+    say "BLOCKED_CANDIDATE_CHECK current does not resolve"
+    return 1
+  fi
+  current_venv="$(readlink -f "${current}/.venv" 2>/dev/null || true)"
+  for path in "$RELEASES_ROOT"/*.building "$VENVS_ROOT"/*.building; do
+    [[ -e "$path" || -L "$path" ]] && leftovers+=("$path")
+  done
+  for path in "$VENVS_ROOT"/*; do
+    [[ "$path" == *.building || ! -e "$path" ]] && continue
+    commit="${path##*/}"
+    if [[ ! -e "${RELEASES_ROOT}/${commit}" && -e "${RELEASES_ROOT}/${commit}.building" ]]; then
+      leftovers+=("$path")
+    fi
+  done
+  (( ${#leftovers[@]} )) || return 0
+  if deploy_activity "${leftovers[@]}"; then
+    say "SKIP_DEPLOY_ACTIVITY"
+    return 2
+  fi
+  for path in "${leftovers[@]}"; do
+    if [[ -L "$path" || ! -d "$path" ]]; then
+      say "BLOCKED_CANDIDATE_LEFTOVER_INVALID ${path}"
+      return 1
+    fi
+    case "${current}/" in "${path}/"*) say "BLOCKED_CANDIDATE_IN_USE ${path}"; return 1 ;; esac
+    case "${current_venv}/" in "${path}/"*) say "BLOCKED_CANDIDATE_IN_USE ${path}"; return 1 ;; esac
+  done
+  for path in "${leftovers[@]}"; do
+    rm -rf --one-file-system -- "$path" || true
+    if [[ -e "$path" || -L "$path" ]]; then
+      say "BLOCKED_CANDIDATE_CLEANUP_FAILED ${path}"
+      return 1
+    fi
+    say "CLEANED_INTERRUPTED_CANDIDATE ${path}"
+  done
+  return 0
+}
+
+# Book a pre-cutover interruption. Returns 1 when the commit is now failed.
+record_interruption() {
+  local target="$1" attempts
+  attempts="$(counter_bump attempts "$target")"
+  if (( $(counter_bump prefail "$target") >= MAX_FAILED_BEFORE_CUTOVER )); then
+    return 1
+  fi
+  printf '%s' "$attempts"
+}
+
+# The previous run died while its deploy was running (systemd stops the whole
+# unit on an OOM kill, so no result was ever recorded). Returns 1 when this
+# run must stop.
+handle_dead_attempt() {
+  local target="$1" current="$2" marker="${STATE_DIR}/inflight-${1}"
+  local before
+  before="$(sed -n '1p' "$marker" 2>/dev/null || true)"
+  if grep -q '^\[PAUSE\] ' "${marker}.log" 2>/dev/null || [[ "$before" != "$current" ]]; then
+    say "DEPLOY_DIED_DURING_CUTOVER target=${target}"
+    touch "${STATE_DIR}/failed-${target}"
+    rm -f -- "$marker" "${marker}.log"
+    drain_off
+    notify CRITICAL "Deploy interrumpido" \
+      "El deploy de ${target:0:7} se cortó durante el cutover; los servicios pueden estar detenidos. Revisar el VPS ya."
+    return 1
+  fi
+  rm -f -- "$marker" "${marker}.log"
+  if ! record_interruption "$target" >/dev/null; then
+    say "DEPLOY_INTERRUPTED_BEFORE_CUTOVER target=${target} outcome=failed"
+    touch "${STATE_DIR}/failed-${target}"
+    drain_off
+    notify CRITICAL "Deploy fallido" \
+      "El deploy de ${target:0:7} se interrumpió ${MAX_FAILED_BEFORE_CUTOVER} veces antes del cutover (¿falta de memoria?). No se reintenta; revisar /var/log/binancebot."
+    return 1
+  fi
+  say "DEPLOY_INTERRUPTED_BEFORE_CUTOVER target=${target} outcome=retry"
+  notify_once interrupted "$target" WARNING "Deploy interrumpido" \
+    "El deploy de ${target:0:7} se cortó antes del cutover (¿falta de memoria?); nada cambió y se reintenta con espera."
+  return 0
+}
+
 # Classify the [RESULT] code printed by deploy_immutable_release.sh.
 #   deployed  -> new release is live
 #   retry     -> nothing changed: the safety gate was not ready, or a
@@ -131,7 +262,7 @@ classify_result() {
   local code="$1"
   case "$code" in
     IMMUTABLE_RELEASE_DEPLOYED) printf 'deployed' ;;
-    BLOCKED_PRE_CUTOVER|DEPLOY_FAILED_BEFORE_CUTOVER) printf 'retry' ;;
+    BLOCKED_PRE_CUTOVER|DEPLOY_FAILED_BEFORE_CUTOVER|DEPLOY_INTERRUPTED_BEFORE_CUTOVER) printf 'retry' ;;
     *) printf 'failed' ;;
   esac
 }
@@ -204,6 +335,7 @@ main() {
   current="$(sed -n '1p' "${CURRENT_LINK}/.release-commit" 2>/dev/null || true)"
   if [[ "$target" == "$current" ]]; then
     say "UP_TO_DATE ${current}"
+    rm -f -- "${STATE_DIR}/inflight-${target}" "${STATE_DIR}/inflight-${target}.log"
     drain_off
     return 0
   fi
@@ -211,6 +343,9 @@ main() {
     say "SKIP_FAILED_COMMIT ${target}"
     drain_off
     return 0
+  fi
+  if [[ -e "${STATE_DIR}/inflight-${target}" ]]; then
+    handle_dead_attempt "$target" "$current" || return 0
   fi
 
   local branch dirty
@@ -259,25 +394,52 @@ main() {
     fi
   fi
 
+  local cleanup_rc=0
+  clean_interrupted_candidates || cleanup_rc=$?
+  if (( cleanup_rc == 2 )); then
+    return 0  # a deploy (or its leftovers' user) is still running: next tick
+  fi
+  if (( cleanup_rc != 0 )); then
+    drain_off
+    notify_once leftover "$target" WARNING "Auto-deploy bloqueado" \
+      "Quedó una compilación incompleta que no se puede limpiar sola; no se despliega ${target:0:7}. Revisar /opt/binancebot."
+    return 0
+  fi
+
   say "DEPLOY_START ${current} -> ${target}"
-  local output rc code outcome
+  local output rc code outcome inflight="${STATE_DIR}/inflight-${target}"
+  # Survives this process: if the whole unit is killed (OOM), the next run
+  # still books the attempt and knows whether the cutover pause had started.
+  printf '%s\n' "$current" > "$inflight"
   set +e
   # The deploy runs git as root inside the bot-owned worktree; allow exactly
   # that directory via command-line-scoped config (honored for safe.directory).
-  output="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$WORKTREE" \
-    bash "$DEPLOY_SCRIPT" 2>&1)"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$WORKTREE" \
+    bash "$DEPLOY_SCRIPT" > "${inflight}.log" 2>&1
   rc=$?
   set -e
+  output="$(cat "${inflight}.log" 2>/dev/null || true)"
+  rm -f -- "$inflight" "${inflight}.log"
   printf '%s\n' "$output"
   code="$(printf '%s\n' "$output" | sed -n 's/^\[RESULT\] \([A-Z_]*\).*/\1/p' | tail -1)"
-  [[ -n "$code" ]] || code="NO_RESULT_RC_${rc}"
+  if [[ -z "$code" ]]; then
+    # Killed by a signal without a result (e.g. OOM). Before the cutover pause
+    # nothing changed and the attempt is retried like a pre-cutover failure;
+    # once the pause started the runtime may be stopped: never retry, alert.
+    if (( rc >= 128 )) && ! grep -q '^\[PAUSE\] ' <<< "$output" && \
+       [[ "$(sed -n '1p' "${CURRENT_LINK}/.release-commit" 2>/dev/null || true)" == "$current" ]]; then
+      code="DEPLOY_INTERRUPTED_BEFORE_CUTOVER"
+    else
+      code="NO_RESULT_RC_${rc}"
+    fi
+  fi
   outcome="$(classify_result "$code")"
   if [[ "$outcome" == "deployed" && "$rc" -ne 0 ]]; then
     outcome="failed"
   fi
   if [[ "$outcome" == "retry" ]]; then
     attempts="$(counter_bump attempts "$target")"
-    if [[ "$code" == "DEPLOY_FAILED_BEFORE_CUTOVER" ]] && \
+    if [[ "$code" == "DEPLOY_FAILED_BEFORE_CUTOVER" || "$code" == "DEPLOY_INTERRUPTED_BEFORE_CUTOVER" ]] && \
        (( $(counter_bump prefail "$target") >= MAX_FAILED_BEFORE_CUTOVER )); then
       outcome="failed"
     fi

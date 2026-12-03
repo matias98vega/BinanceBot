@@ -1,3 +1,9 @@
+# 2026-12-03 — Auto-deploy recovers from interrupted builds
+
+- Ops only, no runtime change (`bot_version` unchanged): `ops/auto_deploy.sh` removes leftovers of interrupted attempts before deploying (`*.building` and a venv renamed before its release). It only removes plain directories, never the active release or venv, and never while a deploy runs or any process references them. An OOM-killed validation therefore no longer ends in a permanent `BLOCKED_INCOMPLETE_CANDIDATE_EXISTS`.
+- An `inflight-<commit>` marker and the deploy output are persisted, so a run killed together with its systemd unit is still counted. A deploy interrupted before the cutover pause is retried at most 3 times; once the pause started it fails closed with a CRITICAL alert.
+- Requires re-running `sudo bash ops/install_auto_deploy.sh` on the VPS to refresh the root copy.
+
 # 2026-12-03 — LONG OCO protection recovery v1.10
 
 - New runtime `v1.10-long-oco-protection-recovery`; existing trades retain their opening version.
