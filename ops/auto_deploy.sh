@@ -34,6 +34,8 @@ DRAIN_FLAG="${AUTO_DEPLOY_DRAIN_FLAG:-/run/binancebot-deploy-drain}"
 # Never pause entries for one release longer than this: a position that never
 # closes (e.g. locked in recovery) must not halt trading indefinitely.
 DRAIN_MAX_SECONDS="${AUTO_DEPLOY_DRAIN_MAX_SECONDS:-86400}"
+RELEASES_ROOT="${AUTO_DEPLOY_RELEASES_ROOT:-/opt/binancebot/releases}"
+VENVS_ROOT="${AUTO_DEPLOY_VENVS_ROOT:-/opt/binancebot/venvs}"
 
 drain_on() {
   touch "$DRAIN_FLAG" 2>/dev/null && chmod 0644 "$DRAIN_FLAG" 2>/dev/null || say "DRAIN_FLAG_WRITE_FAILED"
@@ -121,6 +123,37 @@ notify_once() {
   return 0
 }
 
+deploy_process_running() {
+  command -v pgrep >/dev/null 2>&1 || return 0  # cannot tell: assume running
+  pgrep -f -- 'deploy_immutable_release[.]sh' >/dev/null 2>&1
+}
+
+# A deploy interrupted before cutover (OOM killer, reboot, failed validation)
+# leaves the target's *.building directories behind, and every later attempt
+# then stops at BLOCKED_INCOMPLETE_CANDIDATE_EXISTS. They are never part of
+# the running release: remove them while no deploy process is running.
+clean_interrupted_candidate() {
+  local target="$1" path current current_venv
+  current="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+  current_venv="$(readlink -f "${current}/.venv" 2>/dev/null || true)"
+  for path in "${RELEASES_ROOT}/${target}.building" "${VENVS_ROOT}/${target}.building"; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    if [[ -L "$path" || ! -d "$path" || -z "$current" ]]; then
+      say "BLOCKED_CANDIDATE_LEFTOVER_INVALID ${path}"
+      return 1
+    fi
+    case "${current}/" in "${path}/"*) say "BLOCKED_CANDIDATE_IN_USE ${path}"; return 1 ;; esac
+    case "${current_venv}/" in "${path}/"*) say "BLOCKED_CANDIDATE_IN_USE ${path}"; return 1 ;; esac
+    if deploy_process_running; then
+      say "SKIP_DEPLOY_PROCESS_RUNNING"
+      return 1
+    fi
+    rm -rf --one-file-system -- "$path"
+    say "CLEANED_INTERRUPTED_CANDIDATE ${path}"
+  done
+  return 0
+}
+
 # Classify the [RESULT] code printed by deploy_immutable_release.sh.
 #   deployed  -> new release is live
 #   retry     -> nothing changed: the safety gate was not ready, or a
@@ -131,7 +164,7 @@ classify_result() {
   local code="$1"
   case "$code" in
     IMMUTABLE_RELEASE_DEPLOYED) printf 'deployed' ;;
-    BLOCKED_PRE_CUTOVER|DEPLOY_FAILED_BEFORE_CUTOVER) printf 'retry' ;;
+    BLOCKED_PRE_CUTOVER|DEPLOY_FAILED_BEFORE_CUTOVER|DEPLOY_INTERRUPTED_BEFORE_CUTOVER) printf 'retry' ;;
     *) printf 'failed' ;;
   esac
 }
@@ -259,6 +292,13 @@ main() {
     fi
   fi
 
+  if ! clean_interrupted_candidate "$target"; then
+    drain_off
+    notify_once leftover "$target" WARNING "Auto-deploy bloqueado" \
+      "Quedó una compilación incompleta de ${target:0:7} que no se puede limpiar sola; revisar /opt/binancebot."
+    return 0
+  fi
+
   say "DEPLOY_START ${current} -> ${target}"
   local output rc code outcome
   set +e
@@ -270,14 +310,24 @@ main() {
   set -e
   printf '%s\n' "$output"
   code="$(printf '%s\n' "$output" | sed -n 's/^\[RESULT\] \([A-Z_]*\).*/\1/p' | tail -1)"
-  [[ -n "$code" ]] || code="NO_RESULT_RC_${rc}"
+  if [[ -z "$code" ]]; then
+    # Killed without a result (e.g. OOM). Before the cutover pause nothing
+    # changed and the attempt is retried like a pre-cutover failure; once the
+    # pause started the runtime may be stopped: never retry, alert.
+    if ! grep -q '^\[PAUSE\] ' <<< "$output" && \
+       [[ "$(sed -n '1p' "${CURRENT_LINK}/.release-commit" 2>/dev/null || true)" == "$current" ]]; then
+      code="DEPLOY_INTERRUPTED_BEFORE_CUTOVER"
+    else
+      code="NO_RESULT_RC_${rc}"
+    fi
+  fi
   outcome="$(classify_result "$code")"
   if [[ "$outcome" == "deployed" && "$rc" -ne 0 ]]; then
     outcome="failed"
   fi
   if [[ "$outcome" == "retry" ]]; then
     attempts="$(counter_bump attempts "$target")"
-    if [[ "$code" == "DEPLOY_FAILED_BEFORE_CUTOVER" ]] && \
+    if [[ "$code" == "DEPLOY_FAILED_BEFORE_CUTOVER" || "$code" == "DEPLOY_INTERRUPTED_BEFORE_CUTOVER" ]] && \
        (( $(counter_bump prefail "$target") >= MAX_FAILED_BEFORE_CUTOVER )); then
       outcome="failed"
     fi

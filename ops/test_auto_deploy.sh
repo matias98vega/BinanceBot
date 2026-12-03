@@ -30,6 +30,8 @@ cat > "$TMP/deploy_stub.sh" <<'STUB'
 #!/usr/bin/env bash
 printf 'called\n' >> "$STUB_CALLS"
 printf '%s\n' "${GIT_CONFIG_KEY_0:-}=${GIT_CONFIG_VALUE_0:-}" > "$STUB_GITCFG"
+[[ -n "${STUB_PRINT:-}" ]] && printf '%s\n' "$STUB_PRINT"
+[[ "$STUB_RESULT" == KILLED ]] && exit 137
 printf '[RESULT] %s\n' "$STUB_RESULT"
 [[ "$STUB_RESULT" == IMMUTABLE_RELEASE_DEPLOYED ]]
 STUB
@@ -53,6 +55,8 @@ export STUB_GITCFG="$TMP/gitcfg" NOTIFY_FAIL="$TMP/notify_fail"
 export AUTO_DEPLOY_BACKOFF_BASE_SECONDS=0
 export AUTO_DEPLOY_DRAIN_FLAG="$TMP/drain"
 export STUB_RESULT=IMMUTABLE_RELEASE_DEPLOYED
+export AUTO_DEPLOY_RELEASES_ROOT="$TMP/releases" AUTO_DEPLOY_VENVS_ROOT="$TMP/venvs"
+mkdir -p "$TMP/releases" "$TMP/venvs"
 
 run() { bash -c 'source "$1"; main' _ "$AUTO_DEPLOY" 2>&1; }
 calls() { [[ -f "$STUB_CALLS" ]] && wc -l < "$STUB_CALLS" | tr -d ' ' || printf 0; }
@@ -199,5 +203,38 @@ out="$(run)"
 [[ "$out" == *DRAIN_EXPIRED* && ! -e "$TMP/drain" ]] || fail "A15 drain must expire: $out"
 [[ "$(notifies 'Deploy bloqueado')" -ge 1 ]] || fail "A15 expiry not notified"
 pass "A15 drain is capped per release"
+
+# A16 leftovers of an interrupted build are removed before the next attempt.
+positions '[]'
+T10="$(new_commit feature10)"
+mkdir -p "$TMP/releases/$T10.building/trading" "$TMP/venvs/$T10.building"
+out="$(run)"
+[[ "$out" == *CLEANED_INTERRUPTED_CANDIDATE* && ! -e "$TMP/releases/$T10.building" && ! -e "$TMP/venvs/$T10.building" ]] || fail "A16 cleanup: $out"
+[[ "$out" == *DEPLOY_START* ]] || fail "A16 deploy after cleanup: $out"
+pass "A16 interrupted build leftovers are cleaned"
+
+# A17 a leftover that is not a plain directory is never removed.
+T11="$(new_commit feature11)"
+ln -s "$TMP/release" "$TMP/releases/$T11.building"
+before="$(calls)"
+out="$(run)"
+[[ "$out" == *BLOCKED_CANDIDATE_LEFTOVER_INVALID* && -L "$TMP/releases/$T11.building" && "$(calls)" == "$before" ]] || fail "A17 symlink: $out"
+rm "$TMP/releases/$T11.building"
+pass "A17 suspicious leftover blocks instead of deleting"
+
+# A18 a deploy killed before the cutover pause is retried, a bounded number of times.
+T12="$(new_commit feature12)"
+out="$(STUB_RESULT=KILLED run)"
+[[ "$out" == *code=DEPLOY_INTERRUPTED_BEFORE_CUTOVER* && "$out" == *outcome=retry* ]] || fail "A18 killed: $out"
+STUB_RESULT=KILLED run >/dev/null
+out="$(STUB_RESULT=KILLED run)"
+[[ "$out" == *outcome=failed* && -e "$TMP/state/failed-$T12" ]] || fail "A18 bounded: $out"
+pass "A18 killed before cutover retries then stops"
+
+# A19 a deploy killed after the cutover pause started is never retried.
+T13="$(new_commit feature13)"
+out="$(STUB_RESULT=KILLED STUB_PRINT='[PAUSE] 2026-12-03T00:00:00Z Short cutover pause' run)"
+[[ "$out" == *code=NO_RESULT_RC_* && "$out" == *outcome=failed* ]] || fail "A19 killed in cutover: $out"
+pass "A19 killed during cutover fails closed"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

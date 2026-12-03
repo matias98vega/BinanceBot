@@ -740,3 +740,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-04, F-05, F-06, F-07, F-08 | [PR #9](https://github.com/matias98vega/BinanceBot/pull/9) | Gestión en pausa, guardado inmediato y atómico, Guardian LONG con saldo desconocido, sin operar sin contexto BTC |
 | 2026-12-03 | F-09, F-11 | [PR #10](https://github.com/matias98vega/BinanceBot/pull/10) | Lock de proceso permanente (sin carrera bot/Guardian) y tests sin acceso a Binance real |
 | 2026-12-03 | F-26, F-11 (proxy) | [PR #11](https://github.com/matias98vega/BinanceBot/pull/11) | LONG re-protegido si su OCO termina sin ejecutarse, y guard offline sin túnel por proxy local |
+| 2026-12-03 | F-12 (mitigación) | PR pendiente | El auto-deploy limpia compilaciones interrumpidas (OOM) y reintenta en vez de fallar para siempre |
