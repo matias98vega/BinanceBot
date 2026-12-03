@@ -185,6 +185,8 @@ segunda posición y el estado solo registra la última.
   fallaban con el código anterior, incluida la duplicación de la posición. El
   `FakeBinanceClient` ahora responde -2013 ante un id desconocido, como
   Binance.
+- **Versionado:** `v1.9-idempotent-entry-orders` (capability
+  `idempotent-entry-orders-v1`). La v1.8 registra F-03 como `known_bug`.
 
 ## F-04 — En pausa, el ciclo no gestiona posiciones abiertas
 

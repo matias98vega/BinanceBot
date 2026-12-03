@@ -1,3 +1,11 @@
+# 2026-12-03 — Idempotent entry orders v1.9
+
+- New runtime `v1.9-idempotent-entry-orders`; existing trades retain their opening version.
+- Behavioral capability `idempotent-entry-orders-v1` is anchored to commit `05b36c13601fdf31c5254a48951c52e9c9d4af49`.
+- LONG/SHORT entries carry a per-attempt `newClientOrderId`; after a timeout, reset or 5xx the order is looked up by that id before any resend, so a lost response can no longer duplicate a position (audit F-03).
+- The HTTP layer no longer resends Spot orders, non-reduceOnly Futures orders, wallet transfers or dust conversion; rate limits, reduceOnly protection orders and GETs keep retrying.
+- v1.8 was never deployed on its own: the auto-deploy goes from v1.7 to v1.9 when the bot is flat.
+
 # 2026-12-01 — Guardian SHORT close safety v1.8
 
 - New runtime `v1.8-guardian-short-close-fix`; existing trades retain their opening version.
