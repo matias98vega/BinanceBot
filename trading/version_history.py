@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.13-execution-follow-ups'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.14-closed-candle-volume'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -389,14 +389,17 @@ VERSION_HISTORY = [
         'version': 'v1.13-execution-follow-ups',
         'label': 'Execution follow-ups',
         'started_at': '2026-12-03T17:28:39Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T18:00:37Z',
         'capabilities': [
             'Earlier unconfirmed SHORT closes are booked into the trade PnL',
             'Protective OCO lookups fall back to the open order lists',
             'The Guardian keeps a LONG whose balance is locked instead of treating it as closed',
             'Repeated alerts of an active episode skip the openclaw channel',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'The volume filter measured the 1h candle still in progress, biasing entries to the end of each hour (audit S-01); also present in earlier versions',
+            'An orphan whose protective OCO outcome was unknown stayed untracked once its coins were locked (audit F-30); also present in earlier versions',
+        ],
         'limitations': [
             'Applies to future cycles; historical trades are immutable and keep their opening version',
             'Does not change strategy, scoring, sizing or TP/SL levels',
@@ -404,6 +407,28 @@ VERSION_HISTORY = [
         'fixes': [
             'Missing PnL of earlier partial SHORT closes (audit F-28)',
             'Unknown OCO outcome and locked-balance cleanup (audit F-29)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.14-closed-candle-volume',
+        'label': 'Closed-candle volume filter',
+        'started_at': '2026-12-03T18:00:37Z',
+        'ended_at': None,
+        'capabilities': [
+            'The relative volume filter uses the last closed 1h candle (operator-approved S-01)',
+            'Orphans with an unknown protective OCO outcome are tracked so the cycle adopts or re-places the OCO',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version',
+            'The volume threshold, sizing, leverage and TP/SL levels are unchanged',
+            'Partial and preventive recovery reconcilers still stop for manual review when an untracked OCO is live',
+        ],
+        'fixes': [
+            'Volume filter biased by the partial candle (audit S-01)',
+            'Unknown OCO outcome in the orphan audit (audit F-30)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',

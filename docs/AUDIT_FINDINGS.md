@@ -61,10 +61,10 @@ Severidad:
 | F-27 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
 | F-28 | Baja | RESUELTO (mergeado; deploy pendiente) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
 | F-29 | Media | RESUELTO (mergeado; deploy pendiente) | OCO de protección con resultado desconocido fuera de la entrada LONG |
-| F-30 | Media | ABIERTO | Los llamadores de la OCO protectora ignoran un resultado desconocido |
-| S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
-| S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
-| S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
+| F-30 | Media | RESUELTO (mergeado; deploy pendiente) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
+| S-01 | Estrategia | RESUELTO (aprobado; mergeado, deploy pendiente) | Filtro de volumen usa la vela de 1h en curso |
+| S-02 | Estrategia | DESCARTADO (operador: no cambiar) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
+| S-03 | Estrategia | DESCARTADO (operador: no cambiar) | Bonus horario inalcanzable |
 | S-04 | Estrategia | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | `MAX_OPEN_POSITIONS = 3` no se aplica |
 
 ---
@@ -871,7 +871,7 @@ resultado es desconocido queda como F-30. Versión `v1.13-execution-follow-ups`.
 
 ## F-30 — Los llamadores de la OCO protectora ignoran un resultado desconocido
 
-- **Severidad:** Media · **Estado:** ABIERTO
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado; deploy pendiente)
 - **Archivo:** llamadores de `order_idempotency.place_protective_oco`
   (trailing, `_recolocar_oco`, parcial, cierre preventivo, auditoría de
   huérfanos).
@@ -889,6 +889,18 @@ viva sin seguimiento, no una pérdida de la posición.
 el id anterior o guardar `protective_list_client_id` como pendiente, y que el
 ciclo siguiente la adopte desde `openOrderList`.
 
+**Resolución.** Revisando los llamadores: el trailing ya adopta una OCO viva
+(F-26) y toda LONG sin id pasa por `_reprotect_long`, que adopta la OCO viva
+del símbolo antes de recolocar, y `_recolocar_oco` no cierra con saldo
+bloqueado. El hueco real era la auditoría de huérfanos: tras un resultado
+desconocido las monedas quedaban bloqueadas y no volvían a verse como
+huérfanas. Ahora la posición se registra sin id (`protection_warning =
+oco_outcome_unknown`) y el ciclo siguiente adopta o recoloca. Además, un
+rechazo explícito 4xx ya no se marca como desconocido. Los reconciliadores de
+parcial y cierre preventivo siguen deteniéndose (sin vender) ante una OCO no
+rastreada y requieren revisión manual; la OCO viva protege las monedas.
+Versión `v1.14-closed-candle-volume`.
+
 ---
 
 
@@ -900,11 +912,18 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
   `vol_ratio` usa `vols[-1]`, la vela de 1h todavía abierta. Al inicio de cada
   hora el volumen parcial es bajo y casi todo se descarta por `< 0.5`, lo que
   sesga las entradas hacia el final de la hora.
+  **Resuelto** (aprobado por el operador el 2026-12-03): se usa la última vela
+  cerrada y el promedio de velas cerradas; el umbral no cambia. Versión
+  `v1.14-closed-candle-volume`.
 - **S-02 — ATR expansión** (`market.py:529`, `market.py:754`). `atr_7d_avg`
   divide el mismo ATR actual por los últimos 7 cierres horarios, así que
   ≈ `atr_pct` y la condición `> 2×` casi nunca se cumple.
+  **Descartado** (operador, 2026-12-03): activarlo sumaría puntaje en picos de
+  volatilidad y aflojaría el riesgo sin evidencia; queda como está.
 - **S-03 — Bonus horario inalcanzable** (`market.py:507`, `market.py:721`).
   `hour_penalty` nunca es negativo (se aplica `max(0, …)`).
+  **Descartado** (operador, 2026-12-03): activarlo bajaría el puntaje mínimo en
+  ciertos horarios sin evidencia de que rindan mejor; queda como está.
 - **S-04 — `MAX_OPEN_POSITIONS = 3`** (`cycle_runner.py:283`). Solo imprime un
   mensaje. El máximo real es hasta 3 longs más 4 shorts según capital.
   **Resuelto** (aprobado por el operador el 2026-12-03): `config.MAX_OPEN_POSITIONS = 3`
@@ -932,3 +951,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | [PR #15](https://github.com/matias98vega/BinanceBot/pull/15) | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |
 | 2026-12-03 | F-10, F-14, S-04 | [PR #16](https://github.com/matias98vega/BinanceBot/pull/16) (v1.12) | Aprobados por el operador: blacklist por 3 SL persistente, reglas de riesgo del ciclo en el Guardian y límite total de 3 posiciones |
 | 2026-12-03 | F-12, F-28, F-29, F-21 (openclaw) | [PR #17](https://github.com/matias98vega/BinanceBot/pull/17) (v1.13) | Deploy solo con exposición cero como política; PnL de cierres SHORT previos; OCO con resultado desconocido y saldo bloqueado; alertas repetidas fuera de openclaw |
+| 2026-12-03 | S-01 (aprobado), F-30; S-02/S-03 descartados | PR #18 (v1.14) | Filtro de volumen con vela cerrada; huérfanos con OCO de resultado desconocido quedan registrados para adopción |
