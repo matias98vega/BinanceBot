@@ -319,6 +319,10 @@ def handle_close(state, pos, action, price_close, pnl, btc_ctx, binance, out_fn,
             out_fn(f'⛔ Límite diario alcanzado ({daily_loss_pct:.2f}%). Bot pausado hasta mañana.')
             utils.send_alert(f'⛔ Bot pausado por límite diario: {daily_loss_pct:.2f}%')
 
+    skip_reason = rebalance_skip_reason(state, btc_ctx)
+    if skip_reason:
+        out_fn(f'Rebalance post-cierre omitido: {skip_reason}')
+        return
     try:
         rb_ok, rb_msg = rebalance.rebalance(state, btc_ctx)
         if rb_ok:
@@ -326,6 +330,26 @@ def handle_close(state, pos, action, price_close, pnl, btc_ctx, binance, out_fn,
             utils.send_alert(utils.format_rebalance_alert(rb_msg))
     except Exception:
         pass
+
+
+def rebalance_skip_reason(state, btc_ctx, now=None):
+    """Why funds must not move after a close (audit F-04/F-08), or None.
+
+    A risk pause (daily limit or circuit breaker) and a failed BTC read both
+    mean "manage what is open, move nothing"; closes still happen in those
+    cycles, so the post-close rebalance has to honour the same contract.
+    """
+    now = time.time() if now is None else now
+    if state.get('status') == 'paused':
+        return 'bot pausado'
+    try:
+        if float(state.get('pause_until') or 0) > now:
+            return 'circuit breaker activo'
+    except (TypeError, ValueError):
+        return 'pause_until ilegible'
+    if not isinstance(btc_ctx, dict) or btc_ctx.get('error'):
+        return 'contexto BTC no disponible'
+    return None
 
 
 def check_partial_long(pos, state, binance, out_fn, analytics, recolocar_oco_long_fn):

@@ -3,7 +3,7 @@
 Helpers compartidos: HTTP, firma, alertas, logs, lock.
 """
 import hmac, hashlib, time, urllib.request, urllib.parse, urllib.error, re, logging
-import json, os, sys, subprocess, socket
+import json, os, stat, sys, subprocess, socket
 from datetime import datetime, timezone
 
 import config
@@ -500,9 +500,17 @@ def load_state():
     return _default_state()
 
 def save_state(s):
+    # Atomic replace (audit F-06): a kill mid-write can no longer leave a
+    # truncated or empty state.json. Symlinked state files are resolved and
+    # their real target is replaced.
+    from atomic_persistence import atomic_write_text
     s['last_update'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-    with open(config.STATE_FILE, 'w', encoding='utf-8') as f:
-        json.dump(s, f, indent=2)
+    try:
+        # Keep whatever permissions operators already rely on for state.json.
+        mode = stat.S_IMODE(os.stat(config.STATE_FILE).st_mode)
+    except OSError:
+        mode = 0o600
+    atomic_write_text(config.STATE_FILE, json.dumps(s, indent=2), mode=mode)
 
 def _default_state():
     return {
