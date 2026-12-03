@@ -225,7 +225,8 @@ class FakeBinanceClient:
         oid = self.state.order_id()
         order = {'symbol': symbol, 'orderId': oid, 'status': 'NEW', 'type': typ, 'side': side, 'origQty': str(qty),
                  'executedQty': '0', 'avgPrice': '0', 'price': str(params.get('price', 0)),
-                 'stopPrice': str(params.get('stopPrice', 0)), 'reduceOnly': reduce_only, 'time': self.state.epoch_ms}
+                 'stopPrice': str(params.get('stopPrice', 0)), 'reduceOnly': reduce_only, 'time': self.state.epoch_ms,
+                 'clientOrderId': params.get('newClientOrderId') or f'fake_{oid}'}
         if typ == 'MARKET':
             old_amt, new_amt = current['positionAmt'], current['positionAmt'] + delta
             if reduce_only and abs(delta) > abs(old_amt):
@@ -291,7 +292,8 @@ class FakeBinanceClient:
             for order in self.state.orders.values():
                 if order.get('clientOrderId') == client_order_id:
                     return deepcopy(order)
-            raise KeyError(f'Unknown fake clientOrderId: {client_order_id}')
+            # Same contract as Binance: an unknown client id is -2013.
+            raise FakeBinanceError('Order does not exist.', -2013)
         if (method, path) == ('GET', '/api/v3/orderList'): return deepcopy(self.state.order_lists[int(params['orderListId'])])
         if (method, path) == ('GET', '/api/v3/openOrders'):
             return [deepcopy(o) for o in self.state.orders.values() if o['status'] in ('NEW', 'PARTIALLY_FILLED') and (not params.get('symbol') or o['symbol'] == params['symbol'])]
@@ -340,7 +342,13 @@ class FakeBinanceClient:
         if (method, path) == ('GET', '/fapi/v2/positionRisk'): return self._position_rows(params.get('symbol'))
         if (method, path) == ('GET', '/fapi/v1/openOrders'):
             return [deepcopy(o) for o in self.state.orders.values() if o.get('reduceOnly') is not None and o['status'] in ('NEW', 'PARTIALLY_FILLED') and (not params.get('symbol') or o['symbol'] == params['symbol'])]
-        if (method, path) == ('GET', '/fapi/v1/order'): return deepcopy(self.state.orders[int(params['orderId'])])
+        if (method, path) == ('GET', '/fapi/v1/order'):
+            if params.get('orderId') not in (None, ''):
+                return deepcopy(self.state.orders[int(params['orderId'])])
+            for order in self.state.orders.values():
+                if order.get('clientOrderId') == params.get('origClientOrderId'):
+                    return deepcopy(order)
+            raise FakeBinanceError('Order does not exist.', -2013)
         if (method, path) == ('POST', '/fapi/v1/order'): return self._futures_order(params)
         if (method, path) == ('DELETE', '/fapi/v1/order'): return self._cancel_order(params)
         if (method, path) == ('POST', '/fapi/v1/leverage'):

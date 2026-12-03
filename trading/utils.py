@@ -197,7 +197,54 @@ def validate_position_capacity(state, direction, max_positions):
 
 
 # ── HTTP con retry ────────────────────────────────────────────────────────────
+_NON_RETRYABLE_POST_PATHS = {
+    '/sapi/v1/asset/transfer',  # wallet transfers (rebalance)
+    '/sapi/v1/asset/dust',      # dust conversion
+}
+
+
+def _request_method(req_or_url):
+    try:
+        return str(req_or_url.get_method()).upper()
+    except AttributeError:
+        return 'GET'
+
+
+def _is_unsafe_to_resend(req_or_url):
+    """True for requests that may open exposure or move funds if sent twice.
+
+    After a timeout, a reset or a 5xx Binance may already have executed them,
+    so _urlopen never resends them; callers resolve the outcome (for example by
+    client order id; audit F-03). reduceOnly Futures orders cannot open
+    exposure and keep the previous retry behavior, so a lost protection order
+    is not traded for a harmless duplicate. Spot SELL exits and OCO creation
+    also keep it for the same reason (audit F-23 tracks OCO idempotency).
+    """
+    if _request_method(req_or_url) not in ('POST', 'PUT'):
+        return False
+    try:
+        path = urllib.parse.urlsplit(req_or_url.full_url).path
+    except AttributeError:
+        return False
+    if path in _NON_RETRYABLE_POST_PATHS:
+        return True
+    data = getattr(req_or_url, 'data', None) or b''
+    if isinstance(data, bytes):
+        data = data.decode('utf-8', errors='replace')
+    fields = urllib.parse.parse_qs(str(data))
+    if path == '/api/v3/order':
+        # Spot BUYs open exposure. SELL exits keep the previous retry: their
+        # callers have no client-id lookup, and a duplicate SELL is limited by
+        # the free balance, while a lost exit would leave the asset unprotected.
+        return fields.get('side', [''])[0].upper() == 'BUY'
+    if path == '/fapi/v1/order':
+        return fields.get('reduceOnly', [''])[0].lower() != 'true'
+    return False
+
+
 def _urlopen(req_or_url, timeout=10):
+    # Rate-limit responses (429/418) are rejections and stay retryable.
+    non_idempotent = _is_unsafe_to_resend(req_or_url)
     last_err = None
     for attempt in range(1, config.NET_RETRIES + 1):
         try:
@@ -218,11 +265,15 @@ def _urlopen(req_or_url, timeout=10):
             if e.code in (429, 418):  # rate limit
                 time.sleep(10 * attempt)
             elif e.code in (500, 502, 503, 504):  # error servidor Binance
+                if non_idempotent:
+                    raise  # resultado desconocido: el caller lo resuelve
                 time.sleep(config.NET_RETRY_DELAY * attempt)
             else:
                 raise  # errores 4xx (bad request, etc.) no tiene sentido reintentar
         except (urllib.error.URLError, socket.timeout, OSError) as e:
             last_err = e
+            if non_idempotent:
+                raise  # resultado desconocido: el caller lo resuelve
             if attempt < config.NET_RETRIES:
                 time.sleep(config.NET_RETRY_DELAY * attempt)
     raise last_err

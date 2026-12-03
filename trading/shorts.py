@@ -8,6 +8,7 @@ import sys, os, time, math
 import urllib.error as _ue
 sys.path.insert(0, os.path.dirname(__file__))
 import utils, config, capital_manager, decision_timeline, binance_client, pre_entry_safety_gate, futures_close
+import order_idempotency
 
 BINANCE = binance_client.get_default_client()
 
@@ -97,10 +98,16 @@ def _notify_native_sl_failure(symbol, stop_price, quantity, current_price, error
 
 
 def _ensure_leverage(symbol, leverage):
+    """Set leverage (idempotent; transient errors are retried by the HTTP layer).
+
+    Returns False when it could not be confirmed, so the entry is not opened at
+    whatever leverage the account happens to have.
+    """
     try:
         BINANCE.fut_signed('POST', '/fapi/v1/leverage', {'symbol': symbol, 'leverage': leverage})
+        return True
     except Exception:
-        pass
+        return False
 
 
 def _get_fill_price(order_id, symbol, fallback):
@@ -208,45 +215,86 @@ def open_short(candidate, state, max_shorts=None, pre_entry_gate_result=None):
     if pre_entry_gate_result and not pre_entry_gate_result.get("entry_allowed", False):
         return None, pre_entry_safety_gate.rejection_reason(pre_entry_gate_result)
 
-    _ensure_leverage(sym, config.FUTURES_LEVERAGE)
+    if not _ensure_leverage(sym, config.FUTURES_LEVERAGE):
+        return None, f'No se pudo confirmar leverage {config.FUTURES_LEVERAGE}x para {sym}; SHORT no abierto'
 
-    # MARKET SELL (abrir short) con backoff ante errores transitorios de API
+    # MARKET SELL idempotente (audit F-03): cada intento lleva su propio
+    # newClientOrderId y, ante un resultado ambiguo (timeout, reset, 5xx), se
+    # consulta la orden por ese id antes de reenviar. Nunca se abre un segundo
+    # short sin confirmar que el intento anterior no se ejecutó.
     order = None
     last_err = None
+    outcome_unknown = False
+    client_id = None
+    entry_nonce = f'{int(time.time() * 1000)}'
+    ambiguous_ids = []
+    fut_lookup = lambda lookup: BINANCE.fut_signed('GET', '/fapi/v1/order', dict(lookup, symbol=sym))
     for _attempt in range(4):
+        client_id = order_idempotency.client_order_id('bes', sym, entry_nonce, _attempt + 1)
         order_params = {
             'symbol':   sym,
             'side':     'SELL',
             'type':     'MARKET',
             'quantity': str(qty),
+            'newClientOrderId': client_id,
         }
+        if ambiguous_ids:
+            # Binance may expose an accepted order late: re-check every earlier
+            # ambiguous attempt right before resending (audit F-03).
+            status, found = order_idempotency.recheck_previous(fut_lookup, ambiguous_ids)
+            if status == order_idempotency.EXECUTED:
+                order = found
+                break
+            if status != order_idempotency.ABSENT:
+                outcome_unknown = True
+                break
         try:
             decision_timeline.record_order_event('order_sent', sym, 'SHORT', f'SELL MARKET {sym}', details=order_params)
             order = BINANCE.fut_signed('POST', '/fapi/v1/order', order_params)
             decision_timeline.record_order_event('order_opened', sym, 'SHORT', f'SHORT {sym} opened', details=order)
             break  # éxito
-        except _ue.HTTPError as e:
-            details = utils.log_binance_http_error('futures market sell', sym, 'SELL', 'MARKET', order_params, e)
-            last_err = (
-                f'HTTP {details.get("status")} code={details.get("code")} msg={details.get("msg")}'
-                if details.get('code') is not None or details.get('msg') else str(e)
-            )
-            # Errores no retriables: balance insuficiente, par inválido, etc.
-            _code = details.get('code') or 0
-            if _code in (-2019, -1121, -1100, -1102):  # errores definitivos
-                break
+        except Exception as e:
+            if isinstance(e, _ue.HTTPError):
+                details = utils.log_binance_http_error('futures market sell', sym, 'SELL', 'MARKET', order_params, e)
+                last_err = (
+                    f'HTTP {details.get("status")} code={details.get("code")} msg={details.get("msg")}'
+                    if details.get('code') is not None or details.get('msg') else str(e)
+                )
+                _code = details.get('code') or 0
+            else:
+                last_err = str(e)
+                _code = 0
+            if order_idempotency.is_ambiguous_post_error(e):
+                ambiguous_ids.append(client_id)
+                status, found = order_idempotency.resolve_ambiguous(fut_lookup, client_id)
+                if status == order_idempotency.EXECUTED:
+                    order = found
+                    decision_timeline.record_order_event(
+                        'order_opened', sym, 'SHORT', f'SHORT {sym} confirmed by client id after ambiguous error',
+                        details={'client_order_id': client_id, 'status': found.get('status')},
+                    )
+                    break
+                if status == order_idempotency.UNKNOWN:
+                    outcome_unknown = True
+                    break
+                # ABSENT: la orden no llegó a ejecutarse; es seguro reintentar con otro id.
+            elif _code in (-2019, -1121, -1100, -1102) or not utils.is_retryable_binance_error(e):
+                break  # errores definitivos: balance insuficiente, par inválido, parámetros
             if _attempt < 3:
                 _delay = 10 * (2 ** _attempt)  # 10s, 20s, 40s
                 import logging
                 logging.warning(f'SHORT {sym}: intento {_attempt+1} fallido ({last_err}), reintentando en {_delay}s')
                 time.sleep(_delay)
-        except Exception as e:
-            last_err = str(e)
-            if _attempt < 3:
-                _delay = 10 * (2 ** _attempt)
-                import logging
-                logging.warning(f'SHORT {sym}: intento {_attempt+1} fallido ({e}), reintentando en {_delay}s')
-                time.sleep(_delay)
+    if order is None and outcome_unknown:
+        decision_timeline.record_order_event(
+            'order_outcome_unknown', sym, 'SHORT',
+            f'SHORT {sym} SELL outcome unknown; no retry sent', level='CRITICAL',
+            details={'client_order_id': client_id},
+        )
+        return None, (
+            f'URGENTE: resultado incierto de la venta en corto {sym} (client id {client_id}); '
+            'no se reintentó para no duplicar. La reconciliación Futures detectará la posición si se abrió.'
+        )
     if order is None:
         return None, f'Error al abrir short {sym} tras 4 intentos: {last_err}'
 

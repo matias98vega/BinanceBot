@@ -83,7 +83,7 @@ class CapabilityHistoryTests(unittest.TestCase):
         report = check_version_consistency.validate(trades_path='/missing', commit_checker=lambda commit: True)
         self.assertTrue(report['feature_schema_independent'])
         self.assertIsNone(report['deployed_model_version'])
-        self.assertEqual('v1.8-guardian-short-close-fix', version_history.current_version())
+        self.assertEqual('v1.9-idempotent-entry-orders', version_history.current_version())
 
     def test_partial_spot_quantity_safety_references_behavior_commit(self):
         capability = next(
@@ -134,6 +134,17 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertEqual(('v1.8-guardian-short-close-fix',), capability['bot_versions'])
         self.assertEqual('guardian-short-close-confirmation-v1', capability['predecessor'])
         self.assertEqual('bcae7d94206cc322ae08cb8622b5c2ad9000333a', capability['introduced_by_commit'])
+
+    def test_idempotent_entry_orders_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'idempotent-entry-orders-v1'
+        )
+        self.assertEqual('IMPLEMENTED', capability['status'])
+        self.assertTrue(capability['behavioral'])
+        self.assertEqual(('v1.9-idempotent-entry-orders',), capability['bot_versions'])
+        self.assertEqual('short-cycle-close-confirmation-v1', capability['predecessor'])
+        self.assertEqual('05b36c13601fdf31c5254a48951c52e9c9d4af49', capability['introduced_by_commit'])
 
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'
