@@ -327,6 +327,13 @@ espera solo a que no haya posiciones abiertas y despliega sin intervención
 manual, así que ya no hace falta vigilar el momento. El acoplamiento de fondo
 sigue pendiente: hoy no se puede desplegar con posiciones abiertas.
 
+**Mitigación adicional (2026-12-03).** En producción el bot casi nunca quedaba
+en cero, porque abría otra posición apenas se liberaba un lugar. Desde v1.9,
+mientras hay un deploy pendiente, el ciclo no abre entradas nuevas
+(`trading/deploy_drain.py`, aviso `/run/binancebot-deploy-drain`) y el bot se
+vacía solo. El aviso vence a la hora y el automatizador lo retira si el deploy
+falla o queda bloqueado.
+
 ## F-13 — Tests dependientes del orden y con `sleep` reales
 
 - **Severidad:** Baja · **Estado:** ABIERTO
@@ -548,3 +555,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | F-19, F-20 | [PR #5](https://github.com/matias98vega/BinanceBot/pull/5) | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |
 | 2026-12-03 | F-03 | [PR #6](https://github.com/matias98vega/BinanceBot/pull/6) | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |
 | 2026-12-03 | F-24 | PR pendiente | Parcial LONG con comisión en el activo base: reconciliación correcta en vez de bloqueo sin protección |
+| 2026-12-03 | F-12 (mitigación) | PR pendiente | Vaciado de entradas mientras un deploy espera cero exposición |

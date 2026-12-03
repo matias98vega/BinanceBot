@@ -51,6 +51,7 @@ export AUTO_DEPLOY_NOTIFY_CMD="$TMP/notify_stub.sh"
 export STUB_CALLS="$TMP/calls" NOTIFY_LOG="$TMP/notify"
 export STUB_GITCFG="$TMP/gitcfg" NOTIFY_FAIL="$TMP/notify_fail"
 export AUTO_DEPLOY_BACKOFF_BASE_SECONDS=0
+export AUTO_DEPLOY_DRAIN_FLAG="$TMP/drain"
 export STUB_RESULT=IMMUTABLE_RELEASE_DEPLOYED
 
 run() { bash -c 'source "$1"; main' _ "$AUTO_DEPLOY" 2>&1; }
@@ -81,7 +82,8 @@ out="$(run)"
 run >/dev/null
 [[ "$(notifies 'Deploy pendiente')" == 1 ]] || fail "A2 waiting notified more than once"
 [[ "$(git -C "$TMP/worktree" rev-parse HEAD)" == "$T1" ]] || fail "A2 worktree not fast-forwarded"
-pass "A2 open position waits and notifies once"
+[[ -e "$TMP/drain" ]] || fail "A2 waiting must request the entry drain"
+pass "A2 open position waits, drains entries and notifies once"
 
 # A3 unreadable state is treated as not flat.
 rm -f "$TMP/release/trading/state.json"
@@ -104,6 +106,7 @@ set_current "$T1"
 out="$(run)"
 [[ "$out" == *UP_TO_DATE* ]] || fail "A5 after deploy should be up to date: $out"
 [[ "$(cat "$STUB_GITCFG")" == "safe.directory=$TMP/worktree" ]] || fail "A5 safe.directory not passed: $(cat "$STUB_GITCFG")"
+[[ ! -e "$TMP/drain" ]] || fail "A5 drain flag must be removed after deploy"
 pass "A5 successful deploy (git safe.directory scoped to the worktree)"
 
 # A6 rollback marks the commit failed and is not retried.
@@ -114,6 +117,7 @@ out="$(STUB_RESULT=IMMUTABLE_RELEASE_DEPLOY_ROLLED_BACK run)"
 out="$(run)"
 [[ "$out" == *SKIP_FAILED_COMMIT* && "$(calls)" == $((before + 1)) ]] || fail "A6 should not retry: $out"
 [[ "$(notifies 'Deploy fallido')" == 1 ]] || fail "A6 failure not notified"
+[[ ! -e "$TMP/drain" ]] || fail "A6 drain flag must be removed after a failed deploy"
 pass "A6 rollback is not retried and is notified"
 
 # A7 a newer commit after a failure is attempted again.
@@ -174,5 +178,14 @@ rm -f "$NOTIFY_FAIL"
 run >/dev/null
 [[ -e "$TMP/state/notified-waiting-$T7" && "$(notifies 'Deploy pendiente')" == 2 ]] || fail "A13 notification not retried"
 pass "A13 failed notification is retried"
+
+# A14 a dirty worktree never keeps entries paused.
+touch "$TMP/drain"
+T8="$(new_commit feature8)"
+printf 'x\n' > "$TMP/worktree/untracked.txt"
+run >/dev/null
+[[ ! -e "$TMP/drain" ]] || fail "A14 blocked worktree must release the drain"
+rm -f "$TMP/worktree/untracked.txt"
+pass "A14 blocked deploy releases the entry drain"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

@@ -28,6 +28,17 @@ STATE_DIR="${AUTO_DEPLOY_STATE_DIR:-/var/lib/binancebot-auto-deploy}"
 LOCK_FILE="${AUTO_DEPLOY_LOCK_FILE:-/run/binancebot-auto-deploy.lock}"
 BOT_USER="${AUTO_DEPLOY_BOT_USER:-binancebot}"
 DEPLOY_SCRIPT="${AUTO_DEPLOY_DEPLOY_SCRIPT:-${WORKTREE}/ops/deploy_immutable_release.sh}"
+# Read by the bot (trading/deploy_drain.py): while present and fresh, the cycle
+# opens no new positions so the bot reaches zero exposure and the deploy runs.
+DRAIN_FLAG="${AUTO_DEPLOY_DRAIN_FLAG:-/run/binancebot-deploy-drain}"
+
+drain_on() {
+  touch "$DRAIN_FLAG" 2>/dev/null && chmod 0644 "$DRAIN_FLAG" 2>/dev/null || say "DRAIN_FLAG_WRITE_FAILED"
+}
+
+drain_off() {
+  rm -f "$DRAIN_FLAG" 2>/dev/null || true
+}
 
 say() {
   printf '[AUTO_DEPLOY] %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -174,10 +185,12 @@ main() {
   current="$(sed -n '1p' "${CURRENT_LINK}/.release-commit" 2>/dev/null || true)"
   if [[ "$target" == "$current" ]]; then
     say "UP_TO_DATE ${current}"
+    drain_off
     return 0
   fi
   if [[ -e "${STATE_DIR}/failed-${target}" ]]; then
     say "SKIP_FAILED_COMMIT ${target}"
+    drain_off
     return 0
   fi
 
@@ -186,18 +199,21 @@ main() {
   dirty="$(bot_git status --porcelain)"
   if [[ "$branch" != "main" || -n "$dirty" ]]; then
     say "BLOCKED_WORKTREE_NOT_CLEAN branch=${branch}"
+    drain_off
     notify_once worktree "$target" WARNING "Auto-deploy bloqueado" \
       "La carpeta ${WORKTREE} no está limpia en main; no se puede desplegar ${target:0:7}."
     return 0
   fi
   if ! bot_git merge --ff-only --quiet origin/main; then
     say "BLOCKED_FAST_FORWARD ${target}"
+    drain_off
     notify_once fastforward "$target" WARNING "Auto-deploy bloqueado" \
       "No se pudo avanzar main a ${target:0:7} por fast-forward."
     return 0
   fi
   if [[ "$(bot_git rev-parse HEAD)" != "$target" ]]; then
     say "BLOCKED_HEAD_MISMATCH"
+    drain_off
     return 0
   fi
 
@@ -205,8 +221,9 @@ main() {
   positions="$(open_position_count)"
   if [[ "$positions" != "0" ]]; then
     say "WAITING_FOR_FLAT positions=${positions} target=${target}"
+    drain_on
     notify_once waiting "$target" WARNING "Deploy pendiente" \
-      "Versión ${target:0:7} lista. Se desplegará sola cuando no haya posiciones abiertas (ahora: ${positions})."
+      "Versión ${target:0:7} lista. Pauso entradas nuevas y se despliega sola cuando se cierren las posiciones abiertas (ahora: ${positions})."
     return 0
   fi
 
@@ -218,6 +235,7 @@ main() {
     wait="$(backoff_seconds "$attempts")"
     if (( now - last_attempt < wait )); then
       say "BACKOFF attempts=${attempts} wait=${wait}s target=${target}"
+      (( attempts < 6 )) && drain_on || drain_off
       return 0
     fi
   fi
@@ -249,9 +267,13 @@ main() {
 
   case "$outcome" in
     deployed)
+      drain_off
       notify WARNING "Deploy completado" "Versión ${target:0:7} desplegada y verificada (3 ciclos)."
       ;;
     retry)
+      # Keep entries paused while retrying, but never hold trading for a
+      # persistently blocked deploy (sixth blocked attempt onwards).
+      if (( attempts < 6 )); then drain_on; else drain_off; fi
       notify_once gate "$target" WARNING "Deploy pospuesto" \
         "El deploy de ${target:0:7} no avanzó (${code}); se reintenta automáticamente con espera creciente."
       if (( attempts == 6 )); then
@@ -260,6 +282,7 @@ main() {
       fi
       ;;
     *)
+      drain_off
       touch "${STATE_DIR}/failed-${target}"
       notify CRITICAL "Deploy fallido" \
         "Deploy de ${target:0:7} terminó en ${code}. No se reintenta este commit; revisar /var/log/binancebot."
