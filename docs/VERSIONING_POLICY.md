@@ -1,6 +1,6 @@
 # Functional versioning and capability epochs
 
-BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.14-closed-candle-volume`, an operator-approved scoring and protection release.
+BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.15-long-entry-pause`, an operator-approved pause of new LONG entries.
 
 ## Taxonomy
 
@@ -59,6 +59,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.12: operator-approved risk guards: persistent 3-SL blacklist (audit F-10), Guardian SL closes use the cycle risk rules (F-14), and at most 3 open positions in total (S-04).
 - v1.13: earlier unconfirmed SHORT closes are booked (audit F-28); unknown protective OCO outcomes fall back to open lists and the Guardian keeps LONGs with locked balance (F-29); repeated alerts skip openclaw (F-21).
 - v1.14: the volume filter uses the last closed 1h candle (operator-approved S-01); orphans with an unknown protective OCO outcome are tracked for adoption (F-30).
+- v1.15: new LONG entries are paused by operator decision (S-05); would-be LONG signals are recorded as rejected.
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 

@@ -64,10 +64,14 @@ Severidad:
 | F-30 | Media | RESUELTO (desplegado 2026-12-03, `e89374c`) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
 | F-31 | Alta | RESUELTO (instalado y desplegado 2026-12-03, `e89374c`) | El deploy nunca borra releases viejas y llena el disco |
 | F-32 | Alta | RESUELTO (desplegado 2026-12-03, `e89374c`) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
+| F-33 | Alta | ABIERTO | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
+| F-34 | Alta | ABIERTO | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
+| F-35 | Media | ABIERTO | El capital de Telegram ignora las monedas que quedan en Spot |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
 | S-04 | Estrategia | RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`) | `MAX_OPEN_POSITIONS = 3` no se aplica |
+| S-05 | Estrategia | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Los LONG Spot pierden en neto: pausa de entradas LONG |
 
 ---
 
@@ -974,6 +978,84 @@ ni la `bot_version`.
 ---
 
 
+## F-33 — El registro de capital nunca recibe el PnL realizado
+
+- **Severidad:** Alta · **Estado:** ABIERTO
+- **Archivo:** `trading/capital_ledger.py` (`register_realized_pnl`,
+  `register_commission`, `register_funding_fee`), `trading/capital_accounting.py`.
+- **Origen:** pregunta del operador sobre "UNEXPLAINED_DIFFERENCE" en Telegram, 2026-12-03.
+
+**Problema.** Ningún flujo del runtime llama a `register_realized_pnl`,
+`register_commission` ni `register_funding_fee`; solo se registran el capital
+inicial y los rebalances. En el VPS, `capital_ledger.jsonl` tiene 1
+`realized_pnl` (+0,0255) y 1 `commission` (+0,0021), contra 1.216 trades
+cerrados desde el bootstrap del 2026-07-20. `capital_accounting` compara el
+capital inicial (51,30) con el equity real sin ningún trade, así que el estado
+queda en `UNEXPLAINED_DIFFERENCE` y el "PnL Trading neto" de Telegram (+0,03)
+no significa nada.
+
+**Corrección propuesta.** Registrar en el ledger, en cada cierre confirmado, el
+PnL realizado neto y la comisión real (del fill del exchange), y el funding de
+Futures desde el historial de income. Cargar los trades pasados en el ledger es
+un backfill de históricos y requiere aprobación del operador.
+
+---
+
+## F-34 — El PnL registrado por trade es bruto y no coincide con el exchange
+
+- **Severidad:** Alta · **Estado:** ABIERTO
+- **Archivo:** escritores de `data/history/trades.jsonl` (`history.record_trade_close`
+  y sus llamadores en `longs.py`, `shorts.py`, `sl_guardian.py`,
+  `orchestration/position_lifecycle.py`).
+- **Origen:** misma investigación que F-33, 2026-12-03.
+
+**Evidencia (VPS, lecturas firmadas de solo lectura aprobadas por el operador).**
+
+- Los 1.486 trades de `trades.jsonl` tienen `fees` vacío: `fees_sum = 0`.
+- Desde el 2026-07-20 el bot registra +19,53 USDT (LONG +13,39, SHORT +6,15).
+  El capital pasó de 51,30 a ~31,7 USDT (24,32 USDT más ~7,36 en monedas Spot),
+  sin depósitos ni retiros: una pérdida real de ~19,6.
+- Futures desde el 2026-09-05 (`/fapi/v1/income`): realizado +4,30,
+  comisiones −3,82, funding +0,02, neto +0,50. El bot registra +6,42 para los
+  SHORT del mismo período.
+- Spot, 30 símbolos LONG desde el 2026-07-20 (`myTrades`): ventas − compras
+  −16,48 y comisiones 14,88. El neto queda entre −16,5 y −31,4 (las comisiones
+  en el activo base ya están dentro de lo vendido), más ~7,4 de monedas que
+  siguen en la cuenta: entre −9 y −24 USDT. El bot registra +13,39. En agosto
+  de 2026 registra +3,35 y Binance da entre −20 y −25.
+
+**Problema.** El PnL por trade es bruto (sin comisiones ni funding), y en LONG
+Spot tampoco el bruto coincide con las ejecuciones: el desvío (~30 USDT) es
+mayor que las comisiones. Las estadísticas de Telegram (win rate 64 %,
+profit factor 1,32, PnL total +24,20) se calculan sobre ese PnL y muestran
+ganancia en un sistema que pierde.
+
+**Pendiente.** Identificar la causa del desvío LONG (precio de disparo en vez
+de fill, parciales, restos sin vender, cierres sin trade) con los fills reales
+por trade, y registrar el PnL neto desde el fill del exchange. Corregir
+registros históricos requiere aprobación del operador.
+
+---
+
+## F-35 — El capital de Telegram ignora las monedas que quedan en Spot
+
+- **Severidad:** Media · **Estado:** ABIERTO
+- **Archivo:** página Capital de `trading/telegram_commands.py` y su origen en
+  `bot_state.py`.
+- **Origen:** misma investigación que F-33, 2026-12-03.
+
+**Problema.** "Spot Real" muestra solo USDT (0,10). En la cuenta había ~7,36
+USDT en 13 monedas (BTC ~3,05, NEAR ~1,46 y restos menores), así que el
+"Total Real" (24,32) subestima el capital (~31,7). Son restos por debajo del
+mínimo vendible que la auditoría de huérfanos ignora (umbral de 5 USDT) y que
+el limpiador de polvo no convierte (`AUTO_CLEAN_DUST=False` por defecto).
+
+**Corrección propuesta.** Mostrar el valor de las monedas Spot por separado
+del USDT libre. Convertir o vender los restos es una orden real y requiere
+aprobación del operador.
+
+---
+
 ## Observaciones de estrategia
 
 Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
@@ -999,6 +1081,15 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
   **Resuelto** (aprobado por el operador el 2026-12-03): `config.MAX_OPEN_POSITIONS = 3`
   bloquea entradas nuevas, contando las posiciones tras los cierres del ciclo y
   tras un LONG nuevo. Versión `v1.12-approved-risk-guards` (capability `approved-risk-guards-v1`).
+- **S-05 — Los LONG Spot pierden en neto** (evidencia en F-34). Desde el
+  2026-07-20 los LONG perdieron entre 9 y 24 USDT netos según Binance, mientras
+  el registro del bot los mostraba en +13,39; los SHORT quedan cerca de cero.
+  **Resuelto** (aprobado por el operador el 2026-12-03: "pausá longs"): el ciclo
+  no abre LONG nuevos (`config.LONG_ENTRIES_PAUSED`). Sigue escaneando y registra
+  cada señal LONG como rechazada con su puntaje, para medir lo que se evitó. Las
+  posiciones LONG abiertas se siguen gestionando; rebalance, SHORT, scoring,
+  sizing y TP/SL no cambian. Reanudar requiere una nueva `bot_version`. Versión
+  `v1.15-long-entry-pause` (capability `long-entry-pause-v1`).
 
 ## Historial de correcciones
 
@@ -1023,3 +1114,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-12, F-28, F-29, F-21 (openclaw) | [PR #17](https://github.com/matias98vega/BinanceBot/pull/17) (v1.13) | Deploy solo con exposición cero como política; PnL de cierres SHORT previos; OCO con resultado desconocido y saldo bloqueado; alertas repetidas fuera de openclaw |
 | 2026-12-03 | S-01 (aprobado), F-30; S-02/S-03 sin cambios | [PR #18](https://github.com/matias98vega/BinanceBot/pull/18) (v1.14) | Filtro de volumen con vela cerrada; huérfanos con OCO de resultado desconocido quedan registrados para adopción |
 | 2026-12-03 | F-31 (seguimiento), F-32 | [PR #20](https://github.com/matias98vega/BinanceBot/pull/20) | Limpieza de `/var/tmp` del deploy y appends JSONL seguros ante ENOSPC; `e89374c` desplegado (v1.14) y automatizador reinstalado a las 20:43Z |
+| 2026-12-03 | S-05 (aprobado); F-33, F-34, F-35 abiertos | PR (v1.15) | Pausa de entradas LONG; registro de la investigación contable con evidencia de Binance |
