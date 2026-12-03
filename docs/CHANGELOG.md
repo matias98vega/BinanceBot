@@ -1,3 +1,9 @@
+# 2026-12-03 — ENOSPC hardening (F-31 follow-up, F-32)
+
+- `ops/auto_deploy.sh` also prunes the deploy work dirs left in `/var/tmp`: every `binancebot-candidate-validation-*` sandbox and all but the 3 newest `binancebot-immutable-deploy-*` dirs, never while a deploy runs or a process uses them.
+- New `trading/jsonl_append.py`: JSONL appends write a whole line or nothing (flock, rollback by truncate on failure, new line after a cut tail). Used by every `data/history` JSONL writer, so a full disk no longer leaves truncated lines that make the data audit block deploys (audit F-32). Non-behavioral: no new `bot_version`.
+- Incident record: on 2026-12-03 the VPS disk filled up (releases, venvs and `/var/tmp` deploy dirs). The operator approved freeing ~11 GB and quarantining 6 truncated JSONL lines into `data/history/backups/` (details in F-31 and F-32).
+
 # 2026-12-03 — Auto-deploy release retention (ops)
 
 - `ops/auto_deploy.sh` prunes old immutable releases and their venvs every run, keeping the current release and the 2 most recent others (`AUTO_DEPLOY_KEEP_RELEASES`); nothing building or in use is touched (audit F-31).

@@ -56,8 +56,8 @@ export AUTO_DEPLOY_BACKOFF_BASE_SECONDS=0
 export AUTO_DEPLOY_DRAIN_FLAG="$TMP/drain"
 export STUB_RESULT=IMMUTABLE_RELEASE_DEPLOYED
 export AUTO_DEPLOY_RELEASES_ROOT="$TMP/releases" AUTO_DEPLOY_VENVS_ROOT="$TMP/venvs"
-export AUTO_DEPLOY_PROC_ROOT="$TMP/proc"
-mkdir -p "$TMP/releases" "$TMP/venvs" "$TMP/proc"
+export AUTO_DEPLOY_PROC_ROOT="$TMP/proc" AUTO_DEPLOY_TMP_ROOT="$TMP/vartmp"
+mkdir -p "$TMP/releases" "$TMP/venvs" "$TMP/proc" "$TMP/vartmp"
 
 run() { bash -c 'source "$1"; main' _ "$AUTO_DEPLOY" 2>&1; }
 calls() { [[ -f "$STUB_CALLS" ]] && wc -l < "$STUB_CALLS" | tr -d ' ' || printf 0; }
@@ -347,5 +347,24 @@ AUTO_DEPLOY_MIN_FREE_MB=999999999 run >/dev/null
 out="$(run)"
 [[ "$out" == *outcome=deployed* ]] || fail "A26 deploys once there is space: $out"
 pass "A26 low disk blocks the deploy without pausing trading"
+
+# A27 deploy work dirs in /var/tmp: validation sandboxes are removed, the
+# three newest deploy dirs are kept, and nothing is touched while a deploy runs.
+for i in 1 2 3 4 5; do
+  mkdir -p "$TMP/vartmp/binancebot-immutable-deploy-2026120${i}T000000Z" "$TMP/vartmp/binancebot-candidate-validation-2026120${i}T000000Z"
+  touch -d "2026-12-0${i}T00:00:00Z" "$TMP/vartmp/binancebot-immutable-deploy-2026120${i}T000000Z"
+done
+mkdir -p "$TMP/vartmp/unrelated" "$TMP/proc/4444"
+printf 'bash\0/x/ops/deploy_immutable_release.sh\0' > "$TMP/proc/4444/cmdline"
+out="$(run)"
+[[ "$out" == *PRUNE_TMP_SKIPPED_IN_USE* && -d "$TMP/vartmp/binancebot-candidate-validation-20261201T000000Z" ]] || fail "A27 running deploy: $out"
+rm -rf "$TMP/proc/4444"
+out="$(run)"
+[[ -z "$(ls -d "$TMP/vartmp"/binancebot-candidate-validation-* 2>/dev/null)" ]] || fail "A27 sandboxes must be removed: $out"
+for keep in 3 4 5; do
+  [[ -d "$TMP/vartmp/binancebot-immutable-deploy-2026120${keep}T000000Z" ]] || fail "A27 newest deploy dir $keep kept"
+done
+[[ ! -e "$TMP/vartmp/binancebot-immutable-deploy-20261201T000000Z" && -d "$TMP/vartmp/unrelated" ]] || fail "A27 old deploy dirs pruned, others untouched"
+pass "A27 deploy work dirs in /var/tmp are pruned safely"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

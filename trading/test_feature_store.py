@@ -129,7 +129,7 @@ class FeatureStoreTests(unittest.TestCase):
         self.assertEqual(json.loads(lines[-1])['identification']['trade_id'], 't1')
 
     def test_write_error_is_tolerated(self):
-        with patch('builtins.open', side_effect=OSError('disk full')):
+        with patch('jsonl_append.append_line', side_effect=OSError('disk full')):
             with self.assertLogs(level='WARNING') as logs:
                 result = feature_store.record_trade_features(features_file=self.path, **self._base())
 

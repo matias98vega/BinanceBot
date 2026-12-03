@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Append-only operational state transitions and spaced heartbeats."""
 import json
+import jsonl_append
 import os
 import sys
 from datetime import datetime, timezone
@@ -63,10 +64,7 @@ def append_event(record, path=DEFAULT_FILE):
     record.setdefault('recorded_at', _iso())
     if _test_write_blocked(path): return record
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    payload = (json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
-    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o640)
-    try: os.write(fd, payload)
-    finally: os.close(fd)
+    jsonl_append.append_jsonl(path, record, mode=0o640)
     return record
 
 

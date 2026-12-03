@@ -43,6 +43,10 @@ VENVS_ROOT="${AUTO_DEPLOY_VENVS_ROOT:-/opt/binancebot/venvs}"
 KEEP_RELEASES="${AUTO_DEPLOY_KEEP_RELEASES:-2}"
 # A deploy builds a new release and venv; never start one with less free space.
 MIN_FREE_MB="${AUTO_DEPLOY_MIN_FREE_MB:-1024}"
+# deploy_immutable_release.sh leaves its work dirs here after every attempt
+# (~516 MB per candidate validation); they are pruned like old releases.
+DEPLOY_TMP_ROOT="${AUTO_DEPLOY_TMP_ROOT:-/var/tmp}"
+KEEP_DEPLOY_TMP="${AUTO_DEPLOY_KEEP_DEPLOY_TMP:-3}"
 
 drain_on() {
   touch "$DRAIN_FLAG" 2>/dev/null && chmod 0644 "$DRAIN_FLAG" 2>/dev/null || say "DRAIN_FLAG_WRITE_FAILED"
@@ -270,6 +274,41 @@ prune_old_releases() {
   return 0
 }
 
+# Remove deploy work dirs left in DEPLOY_TMP_ROOT: every candidate validation
+# sandbox (only used while a deploy runs) and all but the KEEP_DEPLOY_TMP
+# newest deploy dirs (small; they hold the rollback state of recent attempts).
+# Skipped entirely while a deploy runs or a process uses one of them.
+prune_deploy_temp() {
+  local path kept=0
+  local -a doomed=()
+  for path in "$DEPLOY_TMP_ROOT"/binancebot-candidate-validation-*; do
+    [[ -d "$path" && ! -L "$path" ]] && doomed+=("$path")
+  done
+  while IFS= read -r path; do
+    path="${path%/}"
+    [[ -n "$path" && -d "$path" && ! -L "$path" ]] || continue
+    if (( kept < KEEP_DEPLOY_TMP )); then
+      kept=$((kept + 1))
+      continue
+    fi
+    doomed+=("$path")
+  done < <(ls -1dt "$DEPLOY_TMP_ROOT"/binancebot-immutable-deploy-*/ 2>/dev/null || true)
+  (( ${#doomed[@]} )) || return 0
+  if deploy_activity "${doomed[@]}"; then
+    say "PRUNE_TMP_SKIPPED_IN_USE"
+    return 0
+  fi
+  for path in "${doomed[@]}"; do
+    rm -rf --one-file-system -- "$path" 2>/dev/null || true
+    if [[ -e "$path" ]]; then
+      say "PRUNE_TMP_FAILED ${path}"
+    else
+      say "PRUNED_TMP ${path}"
+    fi
+  done
+  return 0
+}
+
 # Free megabytes on the filesystem that holds the releases, or empty.
 free_mb() {
   df -Pm "$RELEASES_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }'
@@ -400,6 +439,7 @@ main() {
     return 0
   fi
   prune_old_releases
+  prune_deploy_temp
   local disk_low=0
   low_disk && disk_low=1
 
@@ -538,6 +578,7 @@ main() {
       drain_off
       notify WARNING "Deploy completado" "Versión ${target:0:7} desplegada y verificada (3 ciclos)."
       prune_old_releases
+      prune_deploy_temp
       ;;
     retry)
       # Keep entries paused while retrying, but never hold trading for a

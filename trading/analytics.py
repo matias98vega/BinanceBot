@@ -6,6 +6,7 @@ El archivo JSONL es append-only para no reescribirlo en cada cierre. Cada linea
 representa un evento/snapshot de trade; export_csv reconstruye el estado final.
 """
 import argparse
+import jsonl_append
 import csv
 import json
 import os
@@ -271,9 +272,7 @@ class AnalyticsLogger:
         return trades
 
     def _append(self, record):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        with open(self.path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+        jsonl_append.append_jsonl(self.path, record)
 
     def _record_history_open(self, record, **extra):
         try:
@@ -478,9 +477,7 @@ class DecisionSnapshotLogger:
             'candidates': candidates or [],
         }
         version_history.attach_version_metadata(record)
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        with open(self.path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+        jsonl_append.append_jsonl(self.path, record)
         try:
             self.timeline_recorder.record_event(
                 'decision_snapshot_registered',
