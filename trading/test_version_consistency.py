@@ -156,6 +156,15 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertEqual(('v1.9-idempotent-entry-orders',), capability['bot_versions'])
         self.assertEqual('5462f028e1c0a413fb3ebc55f75f61e9879a9a1c', capability['introduced_by_commit'])
 
+    def test_risk_state_safety_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'risk-state-safety-v1'
+        )
+        self.assertTrue(capability['behavioral'])
+        self.assertEqual(('v1.9-idempotent-entry-orders',), capability['bot_versions'])
+        self.assertEqual('0bbccf1bbba9d8284b4cf2ca38513e0ca283a117', capability['introduced_by_commit'])
+
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'
         commits = sorted({str(item.get('introduced_by_commit') or '') for item in capability_history.CAPABILITIES})

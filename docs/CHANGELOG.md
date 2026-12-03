@@ -7,6 +7,7 @@
 - Earlier ambiguous attempts are re-checked by client id right before any resend; a SHORT is not opened when its leverage cannot be confirmed.
 - Partial LONG exits whose fee is charged in the base asset (BNB) are reconciled and protected instead of locked without protection (audit F-24, production incident).
 - New entries pause while an automatic deploy waits for zero exposure (`deploy-entry-drain-v1`), so pending releases no longer wait indefinitely.
+- Risk pauses keep managing open positions (F-04); state is saved atomically and right after every entry (F-05, F-06); Guardian LONG keeps positions when balance is unknown (F-07); a failed BTC read skips entries and rebalance (F-08).
 - v1.8 was never deployed on its own: the auto-deploy goes from v1.7 to v1.9 when the bot is flat.
 
 # 2026-12-01 — Guardian SHORT close safety v1.8
