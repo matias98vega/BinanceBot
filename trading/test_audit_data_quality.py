@@ -69,6 +69,19 @@ class AuditDataQualityTests(unittest.TestCase):
         self.write_jsonl('trading/trade_analytics.jsonl', [])
         self.valid_bot_state()
 
+    def test_streamed_jsonl_is_validated_without_keeping_records(self):
+        # The deploy validation was OOM-killed holding every history line in
+        # memory; files only validated line by line must not be retained.
+        path = os.path.join(self.project, 'data', 'history', 'big.jsonl')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('{"timestamp": "2026-01-02T00:00:00Z"}\n{"timestamp": "2026-01-01T00:00:00Z"}\nnot json\n')
+        report = audit_data_quality.AuditReport()
+        records = audit_data_quality._read_jsonl(path, report, keep_records=False)
+        self.assertEqual(records, [])
+        self.assertEqual(report.records_checked, 2)
+        self.assertTrue(any('linea corrupta' in str(e) for e in report.errors))
+        self.assertTrue(any('fuera de orden' in str(w) for w in report.warnings + report.legacy_warnings))
+
     def test_jsonl_corrupt_line_is_critical(self):
         self.valid_bot_state()
         self.write_jsonl('trading/decision_snapshots.jsonl', ['{bad json'])

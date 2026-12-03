@@ -734,7 +734,14 @@ def _read_json(path, report, required=False):
         return None
 
 
-def _read_jsonl(path, report, required=False, closed_trade_ids=None, active_context=None, pause_context=None):
+def _read_jsonl(path, report, required=False, closed_trade_ids=None, active_context=None, pause_context=None,
+                keep_records=True):
+    """Validate a JSONL file line by line.
+
+    With ``keep_records=False`` every line is still validated but records are
+    not kept: large history files (timeline, snapshots) would otherwise all be
+    held in memory at once, which OOM-killed the deploy validation on the VPS.
+    """
     records = []
     if not os.path.exists(path):
         if required:
@@ -780,7 +787,8 @@ def _read_jsonl(path, report, required=False, closed_trade_ids=None, active_cont
                 if current_dt:
                     previous_dt = current_dt
                     previous_record = record
-                records.append(record)
+                if keep_records:
+                    records.append(record)
                 report.records_checked += 1
     except Exception as exc:
         report.error(path, f'no se pudo leer JSONL: {exc}')
@@ -1290,18 +1298,25 @@ def audit_project(project_dir=PROJECT_DIR):
         active_context=active_context,
         pause_context=pause_context,
     )
-    decision_snapshots = _read_jsonl(_project_path(trading_dir, 'decision_snapshots.jsonl'), report, required=True, pause_context=pause_context)
+    checked_before = report.records_checked
+    _read_jsonl(_project_path(trading_dir, 'decision_snapshots.jsonl'), report, required=True,
+                pause_context=pause_context, keep_records=False)
+    decision_snapshots = report.records_checked - checked_before
     closed_trade_ids = _collect_closed_trade_ids(trade_analytics + trades_history)
+    features_path = _project_path(history_dir, 'features.jsonl')
+    ledger_path = _project_path(history_dir, 'capital_ledger.jsonl')
     for path in history_jsonl_paths:
         if path == trades_path:
             continue
-        history_records[path] = _read_jsonl(
+        records = _read_jsonl(
             path,
             report,
             closed_trade_ids=closed_trade_ids,
             active_context=active_context,
             pause_context=pause_context,
+            keep_records=path in (features_path, ledger_path),
         )
+        history_records[path] = records
 
     all_trade_records = trade_analytics + trades_history
     trade_ids = _collect_trade_ids(all_trade_records)
@@ -1310,11 +1325,9 @@ def audit_project(project_dir=PROJECT_DIR):
     if trades_history:
         _audit_trade_records(_project_path(history_dir, 'trades.jsonl'), trades_history, report, active_context=active_context)
 
-    features_path = _project_path(history_dir, 'features.jsonl')
     if features_path in history_records:
         _audit_feature_records(features_path, history_records[features_path], report, trade_ids=trade_ids)
 
-    ledger_path = _project_path(history_dir, 'capital_ledger.jsonl')
     if ledger_path in history_records:
         _audit_capital_ledger(ledger_path, history_records[ledger_path], report, closed_trade_ids)
     else:

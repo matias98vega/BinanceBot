@@ -1,3 +1,8 @@
+# 2026-12-03 — Deploy data validation no longer holds history in memory
+
+- Tooling only, no runtime change (`bot_version` unchanged; the audit report is byte-identical): `audit_data_quality.py` validates history JSONL files line by line and keeps records only for `trades`, `features` and `capital_ledger`, which later checks need.
+- On the VPS the candidate's data validation held every history line in memory and was OOM-killed (~725 MB on a ~1 GB host), so v1.10 could not deploy. A 160 MB synthetic timeline now peaks at ~18 MB instead of ~840 MB.
+
 # 2026-12-03 — Auto-deploy recovers from interrupted builds
 
 - Ops only, no runtime change (`bot_version` unchanged): `ops/auto_deploy.sh` removes leftovers of interrupted attempts before deploying (`*.building` and a venv renamed before its release). It only removes plain directories, never the active release or venv, and never while a deploy runs or any process references them. An OOM-killed validation therefore no longer ends in a permanent `BLOCKED_INCOMPLETE_CANDIDATE_EXISTS`.
