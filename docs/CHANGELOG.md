@@ -1,3 +1,11 @@
+# 2026-12-03 — LONG OCO protection recovery v1.10
+
+- New runtime `v1.10-long-oco-protection-recovery`; existing trades retain their opening version.
+- Behavioral capability `long-oco-protection-recovery-v1` is anchored to commit `bcdd187aae4afd6146f2ab6c925aaa11d8dc8b24`.
+- A LONG whose OCO list finished without any filled leg drops the dead id and re-places protection on the next cycle (audit F-26).
+- When the trailing stop cancels the OCO and the replacement fails, a CRITICAL alert is sent and the dead id is cleared unless the exchange still reports the old OCO as EXECUTING, so the Guardian software SL covers the position.
+- v1.9 was deployed on 2026-12-03 (release `2077d25`).
+
 # 2026-12-03 — Idempotent entry orders v1.9
 
 - New runtime `v1.9-idempotent-entry-orders`; existing trades retain their opening version.

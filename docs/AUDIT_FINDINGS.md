@@ -57,6 +57,7 @@ Severidad:
 | F-23 | Media | ABIERTO | Creación de OCO de protección sin id idempotente |
 | F-24 | Crítica | RESUELTO (mergeado; deploy pendiente) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
 | F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
+| F-26 | Alta | RESUELTO (PR pendiente de merge) | Trailing LONG: si falla la nueva OCO, la posición queda sin SL de exchange ni de software |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -638,6 +639,35 @@ ciclo termina como `IDLE_NO_SIGNAL` y Telegram no explica la pausa.
 
 **Corrección propuesta.** Reflejarlo en el estado operativo (por ejemplo
 `operational_reason=DEPLOY_DRAIN`) y mostrarlo en Diagnóstico.
+
+## F-26 — Trailing LONG: si falla la nueva OCO, la posición queda sin protección
+
+- **Severidad:** Alta · **Estado:** RESUELTO (PR pendiente de merge)
+- **Archivo:** `trading/longs.py` (`manage_long`, bloque de trailing stop).
+- **Origen:** revisión de F-23, 2026-12-03.
+
+**Problema.** El trailing cancela la OCO y coloca una nueva con el SL subido.
+Si la nueva OCO fallaba, la excepción se tragaba (`except Exception: pass`) y
+`oco_order_list_id` seguía apuntando a la OCO ya cancelada. El Guardian saltea
+los LONG con id de OCO, y `manage_long` veía la lista `ALL_DONE` sin ninguna
+pata `FILLED` y seguía de largo, sin recolocar. Si el precio no volvía a
+disparar el trailing, el LONG quedaba sin SL en el exchange y sin SL de
+software hasta la salida por estancamiento (5 a 12 h).
+
+### Resolución
+
+- **Qué:** una lista OCO terminada (`ALL_DONE`/`REJECT`) sin ninguna pata
+  ejecutada se considera muerta: se borra el id y se recoloca la protección
+  con `_recolocar_oco` (que usa el saldo real y vende si el precio ya está
+  bajo el SL). Si falla el reemplazo del trailing, se envía alerta CRITICAL y
+  se borra el id salvo que el exchange confirme que la OCO anterior sigue
+  `EXECUTING` (por ejemplo, porque la cancelación misma falló); así el
+  Guardian cubre el SL de inmediato.
+- **Versionado:** `v1.10-long-oco-protection-recovery` (capability
+  `long-oco-protection-recovery-v1`). La v1.9 registra F-26 como `known_bug`.
+- **Prevención:** `trading/test_long_oco_replacement.py` (3 de 6 casos
+  fallaban con el código anterior).
+- **Estado en producción al corregirlo:** sin LONGs abiertos.
 
 ---
 
