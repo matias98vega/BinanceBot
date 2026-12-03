@@ -4,13 +4,13 @@
 - COMPLETED: `partial-quantity-integrity-v1` uses Decimal and confirmed `executedQty`; historical events remain immutable.
 
 
-Estado conductual: runtime v1.7 desplegado; el gate pre-entry permanece AUDIT_ONLY.
+Estado conductual: el gate pre-entry permanece AUDIT_ONLY. La versión runtime vigente es la de `VERSION` (registro en `trading/version_history.py`); cada despliegue queda registrado por el auto-deploy (`docs/AUTO_DEPLOY.md`) y en `docs/CHANGELOG.md`.
 
 > Revisión de estado: 2026-11-05 (las matrices históricas conservan su contexto original)
 >
 > Commit productivo observado: `143bb1c`
 >
-> Versión runtime: `v1.7-partial-spot-quantity-safety`
+> Versión runtime en esa revisión: `v1.7-partial-spot-quantity-safety` (la vigente está en `VERSION`)
 >
 > Estado general: motor live desplegado y observable; contabilidad confiable desde el bootstrap; evaluación estadística offline en curso, sin ML conectado al trading.
 

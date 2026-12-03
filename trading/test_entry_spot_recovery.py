@@ -144,6 +144,12 @@ class OfflineEntryClient:
 
 
 class EntrySpotRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        # Protective OCO lookups poll with real sleeps (F-13): mock them.
+        _p = patch('order_idempotency.time.sleep')
+        _p.start()
+        self.addCleanup(_p.stop)
+
     def open_entry(self, *, sell_mode='rejected', extra='0.00002783'):
         client = OfflineEntryClient(extra=extra, sell_mode=sell_mode)
         candidate = {'symbol': 'BTCUSDT', 'sl': 80000.0, 'tp': 120000.0, 'atr': 1000.0}

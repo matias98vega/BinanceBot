@@ -6,8 +6,7 @@ El versionado operativo actual sigue leyendo `VERSION`. La clasificacion histori
 
 ## Estado Actual
 
-- Version runtime actual: `v1.2-sizing-v2`.
-- Version declarada en `VERSION`: `v1.2-sizing-v2`.
+- Version runtime actual: la declarada en `VERSION`. Desde `v1.3`, el registro por version (capacidades, bugs conocidos, fixes y politica de datos) vive solo en `trading/version_history.py`; este documento no se actualiza por version.
 - Granularidad historica anterior: gruesa. Desde `v1.1-observability-hardening`, los nuevos registros llevan metadata runtime explicita.
 - Politica de datos actual: usar datos historicos solo con auditoria previa.
 - Reparacion de datos: no automatica. `trading/repair_data_quality.py` existe como scaffold dry-run, sin escritura.
@@ -19,7 +18,7 @@ El versionado operativo actual sigue leyendo `VERSION`. La clasificacion histori
 | `legacy-pre-history` | Desconocido | 2026-06-01 | excluir o revisar manualmente | Baja |
 | `v1.0-alpha` | 2026-06-01 | 2026-07-08 | usable con flags de auditoria | Media |
 | `v1.1-observability-hardening` | 2026-07-08 | 2026-07-12 | trusted si auditor reciente no tiene criticos | Alta |
-| `v1.2-sizing-v2` | 2026-07-12 | Actual | trusted si auditor reciente no tiene criticos | Alta |
+| `v1.2-sizing-v2` | 2026-07-12 | ver `trading/version_history.py` | trusted si auditor reciente no tiene criticos | Alta |
 
 ## Metadata Runtime
 

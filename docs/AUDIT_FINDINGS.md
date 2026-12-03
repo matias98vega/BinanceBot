@@ -44,21 +44,21 @@ Severidad:
 | F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
 | F-11 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Tests que llaman a Binance real |
 | F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
-| F-13 | Baja | ABIERTO | Tests dependientes del orden de importación y con `sleep` reales |
+| F-13 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests dependientes del orden de importación y con `sleep` reales |
 | F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
 | F-15 | Baja | RESUELTO (mergeado; deploy pendiente) | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
-| F-16 | Baja | ABIERTO | Deriva documental de versiones |
-| F-17 | Baja | ABIERTO | Comentarios con encoding deteriorado (mojibake) |
-| F-18 | Baja | ABIERTO | `blacklist_dynamic.json` versionado y con escritura no atómica |
+| F-16 | Baja | RESUELTO (mergeado; deploy pendiente) | Deriva documental de versiones |
+| F-17 | Baja | RESUELTO (mergeado; deploy pendiente) | Comentarios con encoding deteriorado (mojibake) |
+| F-18 | Baja | RESUELTO (mergeado; deploy pendiente) | `blacklist_dynamic.json` versionado y con escritura no atómica |
 | F-19 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
 | F-20 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Un error transitorio borra `sl_order_id` del estado |
 | F-21 | Baja | RESUELTO (mergeado; deploy pendiente) | Guardian repite alertas mientras un cierre sigue fallando |
 | F-22 | Baja | RESUELTO (mergeado; deploy pendiente) | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
 | F-23 | Media | RESUELTO (mergeado; deploy pendiente) | Creación de OCO de protección sin id idempotente |
 | F-24 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
-| F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
+| F-25 | Baja | RESUELTO (mergeado; deploy pendiente) | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | F-26 | Alta | RESUELTO (desplegado en `61a9880`) | Trailing LONG: si falla la nueva OCO, la posición queda sin SL de exchange ni de software |
-| F-27 | Baja | ABIERTO | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
+| F-27 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
 | F-28 | Baja | ABIERTO | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
 | F-29 | Media | ABIERTO | OCO de protección con resultado desconocido fuera de la entrada LONG |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
@@ -434,7 +434,7 @@ falla o queda bloqueado.
 
 ## F-13 — Tests dependientes del orden y con `sleep` reales
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 
 **Problema.** `test_atomic_persistence`, `test_binance_client` y
 `test_cycle_recovery_lock` fallan al importar si `BINANCE_API_KEY` no está
@@ -446,6 +446,14 @@ ejecutan backoffs reales (`time.sleep`). `test_feature_semantics`,
 **Corrección propuesta.** `os.environ.setdefault` de claves ficticias en esos
 módulos, mockear `time.sleep` en los caminos de reintento y completar
 `requirements.txt`, o saltear con `skipUnless` si faltan.
+
+**Resolución.** el guard offline (`offline_guard.install`) define claves Binance ficticias
+en los procesos de test, así que cualquier módulo importa solo y un `.env` real
+nunca completa esas variables en un test. Los tests que pasan por el sondeo de
+OCO de protección mockean su `sleep` (ahorraban 3 s reales cada uno) y r16 ya
+no llega a la red. Las dependencias ML (`scipy`/`sklearn`) siguen fuera de
+`requirements.txt`: esos tests ya corren con el entorno del deploy.
+
 
 ## F-14 — Guardian: contadores de riesgo inconsistentes
 
@@ -468,27 +476,46 @@ actual y lo indica en `fill_source` del evento. Versión `v1.11-protective-order
 
 ## F-16 — Deriva documental de versiones
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 
 **Problema.** `README.md` y `docs/VERSION_HISTORY.md` dicen runtime `v1.2`,
 `docs/ROADMAP.md` dice `v1.4`, y `VERSION` y `VERSIONING_POLICY.md` dicen `v1.7`.
 `docs/CHANGELOG.md` dice "todavía no existe v1.3". `ARCHITECTURE.md` lista
 FakeBinanceClient como pendiente, pero ya existe.
 
+**Resolución.** `README.md`, `docs/VERSION_HISTORY.md` y `docs/ROADMAP.md` ya no fijan
+una versión: remiten a `VERSION` y a `trading/version_history.py`.
+`ARCHITECTURE.md` registra que `FakeBinanceClient` existe. La entrada antigua
+de `CHANGELOG.md` se conserva como historial.
+
+
 ## F-17 — Mojibake en comentarios
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 
 **Problema.** Comentarios y algunos mensajes de consola con texto doblemente
 decodificado (`â”€â”€`, `âœ…`), por ejemplo en `cycle_runner.py` y `bot.py`
 (que además tiene BOM).
 
+**Resolución.** se repararon 51 líneas de `orchestration/cycle_runner.py` y 2 de
+`bot.py` (comentarios y mensajes de consola), y se quitó el BOM de `bot.py`.
+No cambia ninguna decisión; solo el texto de consola.
+
+
 ## F-18 — `blacklist_dynamic.json` versionado y escritura no atómica
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 
 **Problema.** Es un archivo runtime mutable, pero está versionado en git (no
 está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
+
+**Resolución.** `_persist_blacklist` y `_remove_from_dynamic_blacklist` escriben con
+`atomic_persistence.atomic_write_text`, que respeta el symlink de la release
+inmutable y conserva el modo del archivo. El archivo sigue versionado: el
+deploy lo trata como ruta mutable (`MUTABLE_PATHS`) y lo reemplaza por el
+compartido, así que dejar de versionarlo requiere validar el deploy en el
+VPS y queda como seguimiento sin urgencia.
+
 
 ## F-19 — `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló
 
@@ -671,7 +698,7 @@ que espera cero posiciones.
 
 ## F-25 — El vaciado previo al deploy no se ve en Telegram ni en BotState
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 - **Origen:** revisión independiente del PR #7.
 
 **Problema.** Mientras el bot no abre entradas por un deploy pendiente, el
@@ -679,6 +706,12 @@ ciclo termina como `IDLE_NO_SIGNAL` y Telegram no explica la pausa.
 
 **Corrección propuesta.** Reflejarlo en el estado operativo (por ejemplo
 `operational_reason=DEPLOY_DRAIN`) y mostrarlo en Diagnóstico.
+
+**Resolución.** con el flag de vaciado activo y sin trades abiertos en el ciclo, el estado
+operativo queda `MAINTENANCE` con razón `DEPLOY_DRAIN` (bloquea entradas
+nuevas en el heartbeat), y Diagnóstico de Telegram lo muestra en
+"Operational reason".
+
 
 ## F-26 — Trailing LONG: si falla la nueva OCO, la posición queda sin protección
 
@@ -730,7 +763,7 @@ software hasta la salida por estancamiento (5 a 12 h).
 
 ## F-27 — Tests que llegan a `residuals` escriben datos reales
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 - **Archivo:** `trading/residuals.py` (`_status_path`).
 - **Origen:** verificación de F-26, 2026-12-03.
 
@@ -740,6 +773,11 @@ corre. Si corre en el VPS sobre `/opt/binancebot/current`, puede escribir los
 datos reales. El guard de escrituras para tests (analytics y estado
 operativo) no cubre este archivo. Detectado porque un test nuevo lo creó en
 el contenedor de desarrollo (se borró y el test ahora lo mockea).
+
+**Resolución.** `residuals._save` no escribe el archivo real
+(`_PRODUCTION_STATUS_FILE`, capturado al importar) en procesos de test; las
+rutas temporales de los tests siguen funcionando.
+
 
 ## F-28 — Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes
 
@@ -812,3 +850,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-12 (mitigación) | [PR #12](https://github.com/matias98vega/BinanceBot/pull/12) | El auto-deploy limpia compilaciones interrumpidas (OOM) y reintenta en vez de fallar para siempre |
 | 2026-12-03 | F-12 (mitigación) | [PR #13](https://github.com/matias98vega/BinanceBot/pull/13) | La auditoría de datos del deploy deja de cargar el histórico en memoria (OOM en el VPS) |
 | 2026-12-03 | F-23, F-22, F-21, F-15 | [PR #14](https://github.com/matias98vega/BinanceBot/pull/14) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |
+| 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | PR #15 | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |

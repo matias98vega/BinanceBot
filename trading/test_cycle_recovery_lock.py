@@ -170,7 +170,8 @@ class CycleRecoveryLockTests(unittest.TestCase):
     def test_r16_normal_manage_long_remains_available_without_lock(self):
         pos = _position()
         pos['oco_order_list_id'] = ''
-        with patch.object(longs, '_recolocar_oco', return_value=('updated', 110000, 0)) as recover:
+        with patch.object(longs, '_recolocar_oco', return_value=('updated', 110000, 0)) as recover, \
+             patch.object(longs, '_find_live_oco', return_value=None):
             result = longs.manage_long(pos, {'positions': [pos]})
         self.assertEqual(result[0], 'updated')
         recover.assert_called_once()

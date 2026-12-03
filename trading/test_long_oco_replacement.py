@@ -47,6 +47,12 @@ def _live_lists(client):
 
 
 class LongOcoReplacementTests(unittest.TestCase):
+    def setUp(self):
+        # Protective OCO lookups poll with real sleeps (F-13): mock them.
+        _p = patch('order_idempotency.time.sleep')
+        _p.start()
+        self.addCleanup(_p.stop)
+
     def _manage(self, client, pos):
         with patch.object(longs, 'BINANCE', client), \
              patch('utils.send_alert') as alert, \

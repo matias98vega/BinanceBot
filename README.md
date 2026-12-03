@@ -1,6 +1,6 @@
 # BinanceBot
 
-Versión runtime vigente: `v1.2-sizing-v2`.
+La versión runtime vigente es la de [`VERSION`](VERSION); el registro completo por versión está en `trading/version_history.py`.
 
 El versionado funcional separa comportamiento, schemas, observabilidad y tooling offline. Ver [`docs/VERSIONING_POLICY.md`](docs/VERSIONING_POLICY.md).
 

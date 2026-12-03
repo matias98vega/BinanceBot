@@ -85,6 +85,12 @@ def install():
     for name in ('HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'):
         os.environ.pop(name, None)
     os.environ['NO_PROXY'] = os.environ['no_proxy'] = '*'
+    # Dummy keys: modules that load config import standalone (audit F-13), and
+    # a .env with real keys never fills them in a test process (load_dotenv
+    # only sets missing variables).
+    for name in ('BINANCE_API_KEY', 'BINANCE_API_SECRET'):
+        if not os.environ.get(name):
+            os.environ[name] = 'offline-test'
     _installed = True
 
 
