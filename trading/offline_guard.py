@@ -10,7 +10,8 @@ test detection that already keeps tests from writing production analytics
 and operational state (``BINANCEBOT_TEST_MODE`` or a
 ``unittest``/``discover``/``pytest`` argv). It deliberately ignores
 ``BINANCEBOT_DISABLE_EXTERNAL_NOTIFICATIONS``, which only mutes alerts.
-Loopback and Unix sockets stay allowed for local fixtures.
+Loopback and Unix sockets stay allowed for local fixtures; proxy variables
+are cleared so a loopback proxy cannot tunnel out.
 """
 
 import ipaddress
@@ -79,6 +80,11 @@ def install():
     socket.socket.connect = _guarded_connect
     socket.socket.connect_ex = _guarded_connect_ex
     socket.create_connection = _guarded_create_connection
+    # A loopback HTTP(S) proxy would tunnel to the exchange past the loopback
+    # exemption: test processes never use proxies.
+    for name in ('HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'):
+        os.environ.pop(name, None)
+    os.environ['NO_PROXY'] = os.environ['no_proxy'] = '*'
     _installed = True
 
 

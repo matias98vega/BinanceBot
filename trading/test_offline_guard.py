@@ -66,6 +66,11 @@ class OfflineGuardInstalledTests(unittest.TestCase):
             utils._urlopen('https://api.binance.com/api/v3/time', timeout=1)
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertTrue(utils._blocked_by_offline_guard(caught.exception))
+    def test_proxies_are_disabled(self):
+        import urllib.request
+        self.assertEqual(urllib.request.getproxies().get('https'), None)
+        self.assertTrue(urllib.request.proxy_bypass('api.binance.com'))
+
 
 if __name__ == '__main__':
     unittest.main()

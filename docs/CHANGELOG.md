@@ -4,6 +4,9 @@
 - Behavioral capability `long-oco-protection-recovery-v1` is anchored to commit `bcdd187aae4afd6146f2ab6c925aaa11d8dc8b24`.
 - A LONG whose OCO list finished without any filled leg drops the dead id and re-places protection on the next cycle (audit F-26).
 - When the trailing stop cancels the OCO and the replacement fails, a CRITICAL alert is sent and the dead id is cleared unless the exchange still reports the old OCO as EXECUTING, so the Guardian software SL covers the position.
+- Before re-placing, or when a trailing replace fails ambiguously, a live OCO for the symbol that no other position owns is adopted (lost POST responses no longer leave coins locked behind an empty id).
+- A recovery MARKET sell under the SL is booked only when it fills; locked balance is never booked as a manual close; legs partially executed before the list ended are recorded in `oco_partial_fills` with an URGENT alert; order lists the exchange no longer knows (-2011/-2013) count as dead.
+- Test processes clear proxy variables so a loopback proxy cannot tunnel past the offline guard (F-11 follow-up).
 - v1.9 was deployed on 2026-12-03 (release `2077d25`).
 
 # 2026-12-03 — Idempotent entry orders v1.9

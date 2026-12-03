@@ -104,5 +104,63 @@ class LongOcoReplacementTests(unittest.TestCase):
         self.assertEqual(action, 'closed_tp')
 
 
+    def test_lost_response_oco_is_adopted_not_dropped(self):
+        # Review: the POST fails ambiguously but the new OCO exists on the exchange.
+        client, pos, old_id = _setup(price='110')
+        real = client.spot_signed
+
+        def lossy(method, path, params=None):
+            if (method, path) == ('POST', '/api/v3/order/oco'):
+                real(method, path, params)
+                raise FakeBinanceError('timeout', code=-1007, status=503)
+            return real(method, path, params)
+
+        with patch.object(client, 'spot_signed', side_effect=lossy):
+            _, alert, event = self._manage(client, pos)
+        live = _live_lists(client)
+        self.assertEqual(len(live), 1)
+        self.assertEqual(pos['oco_order_list_id'], str(live[0]))
+        self.assertIn('oco_adopted', [c.args[0] for c in event.call_args_list])
+        client.state.set_price(SYMBOL, '100.5')
+        action, _, _ = self._manage(client, pos)
+        self.assertEqual(action, 'hold', 'adopted OCO keeps the position open')
+
+    def test_missing_list_is_forgotten_and_replaced(self):
+        client, pos, old_id = _setup(price='100.5')
+        client.spot_signed('DELETE', '/api/v3/orderList', {'symbol': SYMBOL, 'orderListId': int(old_id)})
+        del client.state.order_lists[int(old_id)]
+        action, _, _ = self._manage(client, pos)
+        self.assertEqual(action, 'updated')
+        self.assertEqual(_live_lists(client), [int(pos['oco_order_list_id'])])
+
+    def test_partial_fill_before_cancel_is_reported(self):
+        client, pos, old_id = _setup(price='100.5')
+        client.trigger_oco(old_id, 'tp', fill_ratio='0.4')
+        client.spot_signed('DELETE', '/api/v3/orderList', {'symbol': SYMBOL, 'orderListId': int(old_id)})
+        action, alert, event = self._manage(client, pos)
+        self.assertEqual(action, 'updated')
+        self.assertTrue(pos['oco_partial_fills'])
+        self.assertIn('oco_partial_fill_unbooked', [c.args[0] for c in event.call_args_list])
+        self.assertTrue(any('URGENTE' in str(c.args[0]) for c in alert.call_args_list))
+
+    def test_unfilled_market_sell_under_sl_is_not_booked(self):
+        client, pos, old_id = _setup(price='100')
+        client.spot_signed('DELETE', '/api/v3/orderList', {'symbol': SYMBOL, 'orderListId': int(old_id)})
+        client.state.set_price(SYMBOL, '85')
+        client.state.queue_error('spot_signed:POST:/api/v3/order', FakeBinanceError('Service unavailable', code=-1001, status=503))
+        action, alert, _ = self._manage(client, pos)
+        self.assertEqual(action, 'hold')
+        self.assertTrue(any('URGENTE' in str(c.args[0]) for c in alert.call_args_list))
+
+    def test_locked_balance_is_never_booked_as_manual_close(self):
+        client, pos, old_id = _setup(price='100.5')
+        pos['oco_order_list_id'] = ''  # id lost, but the OCO still holds the coins
+        pos['oco_order_ids'] = []
+        with patch.object(longs, '_find_live_oco', side_effect=RuntimeError('read failed')), \
+             patch.object(longs, 'residuals'):
+            action, _, _ = self._manage(client, pos)
+        self.assertEqual(action, 'hold')
+        self.assertFalse(pos.get('already_closed'))
+
 if __name__ == '__main__':
     unittest.main()
