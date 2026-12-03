@@ -1,6 +1,6 @@
 # Functional versioning and capability epochs
 
-BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.11-protective-order-idempotency`, a behavioral order-execution safety release.
+BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.12-approved-risk-guards`, an operator-approved risk release.
 
 ## Taxonomy
 
@@ -56,6 +56,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.9: entry orders are idempotent (per-attempt client order id and lookup before any resend) and the HTTP layer never resends entry orders or transfers (audit F-03).
 - v1.10: a LONG whose OCO ended without a fill (for example after a failed trailing replace) is re-protected, and a failed trailing replace no longer hides the missing OCO from the Guardian (audit F-26).
 - v1.11: protective OCOs are idempotent (listClientOrderId and lookup after any create error, audit F-23); SHORT closes use the real smaller size (F-22); close alerts are sent once per episode (F-21); Guardian native-SL cleanup books the real fill (F-15).
+- v1.12: operator-approved risk guards: persistent 3-SL blacklist (audit F-10), Guardian SL closes use the cycle risk rules (F-14), and at most 3 open positions in total (S-04).
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 

@@ -6,7 +6,7 @@ Ultra liviano: no hace análisis, no abre posiciones.
 """
 import sys, os, time, json
 sys.path.insert(0, os.path.dirname(__file__))
-import utils, config, decision_timeline, binance_client, futures_close
+import utils, config, decision_timeline, binance_client, futures_close, risk_bookkeeping
 from quantity_integrity import format_decimal_quantity
 from spot_recovery_lock import is_spot_long_recovery_pending
 from analytics import AnalyticsLogger
@@ -266,9 +266,11 @@ def _run():
             state['trade_count']    = state.get('trade_count', 0) + 1
             state['total_pnl_usdt'] = round(state.get('total_pnl_usdt', 0) + pnl, 4)
             state['daily_pnl_usdt'] = round(state.get('daily_pnl_usdt', 0) + pnl, 4)
-            state['consec_sl']      = state.get('consec_sl', 0) + 1
-            if config.COOLDOWN_AFTER_SL:
-                utils.add_cooldown(state, sym)
+            # Same SL rules as the cycle (audit F-14): a breakeven half after a
+            # partial TP is not a consecutive SL; post-SL skip, SL history and
+            # the persistent 3-SL blacklist apply here too.
+            risk_bookkeeping.record_stop_loss(
+                state, sym, had_partial=bool(original_pos.get('partial_taken')), out_fn=print)
             try:
                 ANALYTICS.log_trade_close(
                     trade_id=trade_id,
@@ -284,6 +286,9 @@ def _run():
                 pass
 
         state['positions'] = positions_new
+        # The cycle resets daily counters; a stale day must not trip today's limit.
+        if state.get('pnl_date') == time.strftime('%Y-%m-%d', time.gmtime()):
+            risk_bookkeeping.apply_daily_loss_limit(state, state.get('daily_start_capital'), print)
         utils.save_state(state)
     else:
         # Sin SL tocados — solo alertar si hay critical_alerts (SL muy cerca)

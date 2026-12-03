@@ -878,7 +878,7 @@ def _remove_from_dynamic_blacklist(sym, reason):
         __import__('logging').warning('dynamic blacklist update failed for %s: %s', sym, exc)
 
 
-def review_dynamic_blacklist():
+def review_dynamic_blacklist(sl_history=None):
     """
     Revisa la blacklist dinámica y rehabilita tokens cuya volatilidad
     ya está dentro de parámetros normales y llevan al menos MIN_DAYS_BLACKLISTED días.
@@ -919,6 +919,16 @@ def review_dynamic_blacklist():
         except Exception:
             continue
         if hours_in_bl < MIN_HOURS_BLACKLISTED:
+            continue
+
+        # Criterion 4 (audit F-10): a symbol with >=2 SLs in 5 days stays,
+        # whatever reason its log entry gives (it may have been listed for
+        # volatility first); an SL entry with unknown history also stays.
+        import risk_bookkeeping
+        if sym in rehabilitated:
+            continue
+        recent_sls = isinstance(sl_history, dict) and risk_bookkeeping.sl_history_blocks_rehabilitation(sl_history, sym)
+        if recent_sls or (reason == risk_bookkeeping.SL_BLACKLIST_REASON and not isinstance(sl_history, dict)):
             continue
 
         # Medir volatilidad actual

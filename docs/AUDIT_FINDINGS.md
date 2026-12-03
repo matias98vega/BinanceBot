@@ -41,11 +41,11 @@ Severidad:
 | F-07 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
 | F-08 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Fallo de contexto BTC opera como `neutral` (fail-open) |
 | F-09 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Carrera en el lock: un lock vacío se considera stale y se borra |
-| F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
+| F-10 | Media | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Auto-blacklist "3 SL en 5 días" no persiste |
 | F-11 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Tests que llaman a Binance real |
 | F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
 | F-13 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests dependientes del orden de importación y con `sleep` reales |
-| F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
+| F-14 | Baja | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Guardian: contadores de riesgo inconsistentes con el ciclo |
 | F-15 | Baja | RESUELTO (mergeado; deploy pendiente) | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
 | F-16 | Baja | RESUELTO (mergeado; deploy pendiente) | Deriva documental de versiones |
 | F-17 | Baja | RESUELTO (mergeado; deploy pendiente) | Comentarios con encoding deteriorado (mojibake) |
@@ -64,7 +64,7 @@ Severidad:
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
-| S-04 | Estrategia | ABIERTO | `MAX_OPEN_POSITIONS = 3` no se aplica |
+| S-04 | Estrategia | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | `MAX_OPEN_POSITIONS = 3` no se aplica |
 
 ---
 
@@ -353,7 +353,7 @@ solo al morir el proceso.
 
 ## F-10 — Auto-blacklist "3 SL en 5 días" no persiste
 
-- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (filtros)
+- **Severidad:** Media · **Estado:** RESUELTO (aprobado por el operador; mergeado, deploy pendiente)
 - **Archivo:** `trading/orchestration/position_lifecycle.py:307`.
 
 **Problema.** Agrega el símbolo solo a `config.BLACKLIST_SYMBOLS` en memoria.
@@ -362,6 +362,13 @@ Cada ciclo es un proceso nuevo, así que se pierde, aunque Telegram avisa
 
 **Corrección propuesta.** Usar `market._persist_blacklist` (con escritura
 atómica, ver F-18).
+
+**Resolución.** el operador aprobó el cambio el 2026-12-03. El tercer SL en 5 días agrega el
+símbolo a la blacklist dinámica persistida (`market._persist_blacklist`, con
+escritura atómica). La revisión cada 6 h solo lo rehabilita cuando el símbolo
+tiene menos de 2 SLs en 5 días (si no hay historial, sigue bloqueado), además
+de los criterios de volatilidad. Versión `v1.12-approved-risk-guards` (capability `approved-risk-guards-v1`).
+
 
 ## F-11 — Tests que llaman a Binance real
 
@@ -457,11 +464,18 @@ no llega a la red. Las dependencias ML (`scipy`/`sklearn`) siguen fuera de
 
 ## F-14 — Guardian: contadores de riesgo inconsistentes
 
-- **Severidad:** Baja · **Estado:** ABIERTO · **Requiere autorización** (circuit breakers)
+- **Severidad:** Baja · **Estado:** RESUELTO (aprobado por el operador; mergeado, deploy pendiente)
 
 **Problema.** El Guardian incrementa `consec_sl` aunque la posición tuviera un
 parcial tomado (el ciclo no lo hace), no setea `skip_next_cycles` ni
 `last_sl_time` y no evalúa el límite de pérdida diaria.
+
+**Resolución.** el operador aprobó el cambio el 2026-12-03. El ciclo y el Guardian usan
+`risk_bookkeeping`: la mitad en breakeven tras un parcial no suma
+`consec_sl`; un SL completo setea `last_sl_time`, `skip_next_cycles=2` e
+historial por símbolo (que alimenta F-10); y el Guardian aplica el límite de
+pérdida diaria cuando conoce el capital inicial del día. Versión `v1.12-approved-risk-guards` (capability `approved-risk-guards-v1`).
+
 
 ## F-15 — Guardian: PnL de cleanup estimado
 
@@ -839,6 +853,9 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
   `hour_penalty` nunca es negativo (se aplica `max(0, …)`).
 - **S-04 — `MAX_OPEN_POSITIONS = 3`** (`cycle_runner.py:283`). Solo imprime un
   mensaje. El máximo real es hasta 3 longs más 4 shorts según capital.
+  **Resuelto** (aprobado por el operador el 2026-12-03): `config.MAX_OPEN_POSITIONS = 3`
+  bloquea entradas nuevas, contando las posiciones tras los cierres del ciclo y
+  tras un LONG nuevo. Versión `v1.12-approved-risk-guards` (capability `approved-risk-guards-v1`).
 
 ## Historial de correcciones
 
@@ -859,3 +876,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-12 (mitigación) | [PR #13](https://github.com/matias98vega/BinanceBot/pull/13) | La auditoría de datos del deploy deja de cargar el histórico en memoria (OOM en el VPS) |
 | 2026-12-03 | F-23, F-22, F-21, F-15 | [PR #14](https://github.com/matias98vega/BinanceBot/pull/14) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |
 | 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | [PR #15](https://github.com/matias98vega/BinanceBot/pull/15) | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |
+| 2026-12-03 | F-10, F-14, S-04 | [PR #16](https://github.com/matias98vega/BinanceBot/pull/16) (v1.12) | Aprobados por el operador: blacklist por 3 SL persistente, reglas de riesgo del ciclo en el Guardian y límite total de 3 posiciones |

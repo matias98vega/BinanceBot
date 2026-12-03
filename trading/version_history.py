@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.11-protective-order-idempotency'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.12-approved-risk-guards'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -333,7 +333,7 @@ VERSION_HISTORY = [
         'version': 'v1.11-protective-order-idempotency',
         'label': 'Protective order idempotency',
         'started_at': '2026-12-03T15:51:04Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T17:07:48Z',
         'capabilities': [
             'Every protective OCO carries its own listClientOrderId and is looked up by it after any create error',
             'A LONG entry adopts an open OCO it created before any emergency exit',
@@ -341,7 +341,11 @@ VERSION_HISTORY = [
             'Close failure alerts are sent once per position episode',
             'Guardian native-SL cleanup books the real fill price',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'The 3-SL-in-5-days blacklist was kept only in memory and lost on the next run (audit F-10); also present in earlier versions',
+            'Guardian SL closes counted breakeven halves as consecutive SLs and skipped the post-SL pause and daily loss limit (audit F-14); also present in earlier versions',
+            'MAX_OPEN_POSITIONS=3 was only logged, not enforced (audit S-04); also present in earlier versions',
+        ],
         'limitations': [
             'Applies to future cycles; historical trades are immutable and keep their opening version',
             'Does not change strategy, scoring, sizing, TP/SL levels or trailing thresholds',
@@ -351,6 +355,29 @@ VERSION_HISTORY = [
             'A retried SHORT close no longer resends the stale local quantity (audit F-22)',
             'Failing closes no longer alert every Guardian run (audit F-21)',
             'Guardian SHORT cleanup PnL uses the native stop fill (audit F-15)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.12-approved-risk-guards',
+        'label': 'Approved risk guards',
+        'started_at': '2026-12-03T17:07:48Z',
+        'ended_at': None,
+        'capabilities': [
+            'The 3-SL-in-5-days blacklist is persisted and kept while the symbol has 2+ SLs in 5 days',
+            'Guardian SL closes apply the same risk rules as the cycle',
+            'At most MAX_OPEN_POSITIONS=3 open positions in total; further entries are skipped',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version',
+            'Entry frequency can drop versus v1.11 because of the total position limit and persisted blacklist; compare versions separately',
+        ],
+        'fixes': [
+            'SL blacklist persists across runs (audit F-10)',
+            'Guardian SL bookkeeping matches the cycle (audit F-14)',
+            'Total open position limit enforced (audit S-04)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',

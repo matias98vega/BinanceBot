@@ -9,6 +9,7 @@ import order_idempotency
 import decision_timeline
 import futures_residuals
 import rebalance
+import risk_bookkeeping
 import residuals
 import shorts
 import utils
@@ -284,41 +285,12 @@ def handle_close(state, pos, action, price_close, pnl, btc_ctx, binance, out_fn,
     safe_log_close_fn(pos, price_close, reason, pnl)
 
     if action == 'closed_sl':
-        had_partial = pos.get('partial_taken', False)
-
-        if not had_partial:
-            state['consec_sl'] = state.get('consec_sl', 0) + 1
-            state['last_sl_time'] = int(time.time())
-            state['skip_next_cycles'] = 2
-
-        if config.COOLDOWN_AFTER_SL:
-            utils.add_cooldown(state, sym)
-
-        if not had_partial:
-            sl_history = state.get('sl_history_by_symbol', {})
-            if sym not in sl_history:
-                sl_history[sym] = []
-            sl_history[sym].append(int(time.time()))
-            now = int(time.time())
-            cutoff = now - 432000
-            sl_history[sym] = [ts for ts in sl_history[sym] if ts > cutoff]
-            state['sl_history_by_symbol'] = sl_history
-            if len(sl_history[sym]) >= 3:
-                if sym not in config.BLACKLIST_SYMBOLS:
-                    config.BLACKLIST_SYMBOLS.add(sym)
-                    out_fn(f'⛔ {sym} auto-blacklisted: 3 SLs reales en 5 días')
-                    utils.send_alert(f'⛔ {sym} agregado a BLACKLIST automática: 3 SLs reales en 5 días')
+        risk_bookkeeping.record_stop_loss(
+            state, sym, had_partial=bool(pos.get('partial_taken', False)), out_fn=out_fn)
     else:
-        state['consec_sl'] = 0
-        utils.remove_cooldown(state, sym)
+        risk_bookkeeping.record_non_stop_close(state, sym)
 
-    daily_start = state.get('daily_start_capital', capital_now)
-    if daily_start > 0:
-        daily_loss_pct = (state['daily_pnl_usdt'] / daily_start) * 100
-        if daily_loss_pct <= -config.DAILY_LOSS_LIMIT_PCT:
-            state['status'] = 'paused'
-            out_fn(f'⛔ Límite diario alcanzado ({daily_loss_pct:.2f}%). Bot pausado hasta mañana.')
-            utils.send_alert(f'⛔ Bot pausado por límite diario: {daily_loss_pct:.2f}%')
+    risk_bookkeeping.apply_daily_loss_limit(state, state.get('daily_start_capital', capital_now), out_fn)
 
     skip_reason = rebalance_skip_reason(state, btc_ctx)
     if skip_reason:

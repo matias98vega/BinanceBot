@@ -1,3 +1,11 @@
+# 2026-12-03 — Approved risk guards v1.12
+
+- New runtime `v1.12-approved-risk-guards`; existing trades retain their opening version. Operator-approved changes.
+- Behavioral capability `approved-risk-guards-v1` is anchored to commit `6aebfca8a45681a78cf9a720fc13ba5b5a01a754`.
+- The "3 SL in 5 days" blacklist is persisted and only rehabilitated once the symbol has fewer than 2 SLs in 5 days (audit F-10).
+- Guardian SL closes use the cycle's risk rules: breakeven halves after a partial TP are not consecutive SLs; post-SL skip, SL history and the daily loss limit apply (F-14).
+- At most `MAX_OPEN_POSITIONS = 3` open positions in total; further entries are skipped (S-04). Entry frequency can drop versus v1.11.
+
 # 2026-12-03 — Test isolation, docs and observability cleanups
 
 - No trading decision changes (`bot_version` unchanged).

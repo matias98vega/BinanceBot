@@ -62,6 +62,7 @@ DUST_PROTECTED        = {'USDT', 'USDC', 'BNB'}  # nunca convertir estos activos
 # ── Posiciones simultáneas ───────────────────────────────────────────────────
 MAX_LONG_POSITIONS   = 2      # máx posiciones long abiertas al mismo tiempo
 MAX_SHORT_POSITIONS  = 2      # máx posiciones short abiertas al mismo tiempo
+MAX_OPEN_POSITIONS   = 3      # máx posiciones abiertas en total (audit S-04, aprobado por el operador)
 # Nota: no se abre long Y short en el mismo símbolo
 
 # ── SL / TP ──────────────────────────────────────────────────────────────────
