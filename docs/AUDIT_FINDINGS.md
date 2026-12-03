@@ -66,7 +66,7 @@ Severidad:
 | F-32 | Alta | RESUELTO (desplegado 2026-12-03, `e89374c`) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
 | F-33 | Alta | RESUELTO para cierres nuevos; ajuste histórico aprobado (script en v1.17, lo aplica el operador) | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
 | F-34 | Alta | RESUELTO para cierres nuevos (mergeado; deploy pendiente); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
-| F-35 | Media | PARCIAL: limpieza semanal de polvo activada (v1.17); falta mostrar las monedas en Telegram | El capital de Telegram ignora las monedas que quedan en Spot |
+| F-35 | Media | RESUELTO (limpieza de polvo en v1.17; monedas visibles en Telegram, mergeado) | El capital de Telegram ignora las monedas que quedan en Spot |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -1097,7 +1097,7 @@ no se registran en el ledger.
 
 ## F-35 — El capital de Telegram ignora las monedas que quedan en Spot
 
-- **Severidad:** Media · **Estado:** PARCIAL: limpieza semanal de polvo activada (v1.17); falta mostrar las monedas en Telegram
+- **Severidad:** Media · **Estado:** RESUELTO (limpieza de polvo en v1.17; monedas visibles en Telegram, mergeado)
 - **Archivo:** página Capital de `trading/telegram_commands.py` y su origen en
   `bot_state.py`.
 - **Origen:** misma investigación que F-33, 2026-12-03.
@@ -1119,9 +1119,16 @@ monedas de menos de 5 USDT. Nunca convierte USDT, USDC ni BNB, ni las monedas de
 una posición LONG que el bot sigue. Un error transitorio (red, 429, 5xx) se
 reintenta a la hora siguiente; solo los rechazos definitivos cierran la semana.
 En simulación informa una vez y cierra la semana, en lugar de repetirse cada
-hora. El `.env` puede desactivarla. Pendiente:
-mostrar en la página Capital el valor de las monedas Spot. Versión
-`v1.17-dust-cleaning`.
+hora. El `.env` puede desactivarla. Versión `v1.17-dust-cleaning`.
+
+**Visibilidad en Telegram.** La observación en vivo de solo lectura
+(`reconcile_capital_ledger.observe_capital`) calcula
+`spot_untracked_coins_value`: el valor de mercado de las monedas Spot menos el
+USDT y menos la cantidad de las posiciones LONG seguidas. La página Capital
+muestra "Con monedas Spot (mercado)" en Total y "Monedas fuera de posiciones"
+en Spot, con una sola observación por página; si la observación está
+incompleta muestra "No disponible", nunca 0. `spot_real`, que usa el rebalance,
+no cambia. Cambio de UI, sin nueva `bot_version`.
 
 ---
 
@@ -1189,3 +1196,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | S-05 (aprobado); F-33, F-34, F-35 abiertos | PR (v1.15) | Pausa de entradas LONG; registro de la investigación contable con evidencia de Binance |
 | 2026-12-03 | F-33, F-34 (cierres nuevos) | PR (v1.16) | PnL neto de comisiones en todas las rutas de cierre; costo completo de la entrada LONG; cada cierre se registra en el ledger de capital |
 | 2026-12-03 | F-33 (ajuste histórico), F-35 (parcial) | PR (v1.17) | Limpieza semanal de polvo activada; script de un solo uso para registrar el resultado histórico en el ledger (aprobado por el operador) |
+| 2026-12-03 | F-35 | PR | La página Capital de Telegram muestra el valor de las monedas Spot fuera de posiciones y el total con ellas |
