@@ -134,6 +134,20 @@ class LongOcoReplacementTests(unittest.TestCase):
         action, _, _ = self._manage(client, pos)
         self.assertEqual(action, 'hold', 'adopted OCO keeps the position open')
 
+    def test_tracked_orphan_adopts_its_live_oco(self):
+        # F-30: the orphan audit tracked the coins without an OCO id because
+        # the OCO outcome was unknown; the next cycle adopts the live list.
+        client, pos, old_id = _setup(price='100.5')
+        pos['oco_order_list_id'] = ''
+        pos['oco_order_ids'] = []
+        pos['protection_warning'] = 'oco_outcome_unknown'
+        action, _, event = self._manage(client, pos)
+        self.assertEqual(action, 'updated')
+        self.assertEqual(pos['oco_order_list_id'], old_id)
+        self.assertEqual(_live_lists(client), [int(old_id)])
+        self.assertNotIn('protection_warning', pos)
+        self.assertIn('oco_adopted', [c.args[0] for c in event.call_args_list])
+
     def test_missing_list_is_forgotten_and_replaced(self):
         client, pos, old_id = _setup(price='100.5')
         client.spot_signed('DELETE', '/api/v3/orderList', {'symbol': SYMBOL, 'orderListId': int(old_id)})

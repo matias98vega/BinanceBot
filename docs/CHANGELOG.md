@@ -4,7 +4,8 @@
 - Behavioral capability `closed-candle-volume-v1` is anchored to commit `29be2be77cc68738e8919429386edd43f6cd1c14`.
 - Operator-approved S-01: the relative volume filter compares the last closed 1h candle with the average of closed candles; the 0.5 threshold is unchanged. Early-hour candidates are no longer discarded for the partial volume of the candle in progress.
 - F-30: an orphan whose protective OCO outcome is unknown is tracked without an OCO id, so the next cycle adopts the live OCO or re-places one. Explicit 4xx rejections are no longer flagged as unknown.
-- S-02 and S-03 stay unchanged by operator decision.
+- S-02 and S-03 stay unchanged (agent recommendation; the operator approved only S-01).
+- Data note: the `volume_ratio` candidate feature now means last closed candle / closed-candle average; split analyses by `bot_version` around v1.14.
 
 # 2026-12-03 — Execution follow-ups v1.13
 

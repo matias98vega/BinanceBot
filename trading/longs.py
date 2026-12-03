@@ -548,6 +548,7 @@ def _adopt_oco(pos, group, reason):
     sym = pos.get('symbol')
     pos['oco_order_list_id'] = str(group.get('orderListId', ''))
     pos['oco_order_ids'] = [str(o['orderId']) for o in group.get('orders', [])]
+    pos.pop('protection_warning', None)  # protected again (audit F-30 review)
     decision_timeline.record_protection_event(
         'oco_adopted', sym, 'LONG', f'OCO {pos["oco_order_list_id"]} de {sym} adoptada ({reason})',
         level='WARNING', details={'oco_order_list_id': pos['oco_order_list_id'], 'reason': reason},
