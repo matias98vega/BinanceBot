@@ -1021,7 +1021,8 @@ un backfill de históricos y requiere aprobación del operador.
 - Spot, 30 símbolos LONG desde el 2026-07-20 (`myTrades`): ventas − compras
   −16,48 y comisiones 14,88. El neto queda entre −16,5 y −31,4 (las comisiones
   en el activo base ya están dentro de lo vendido), más ~7,4 de monedas que
-  siguen en la cuenta: entre −9 y −24 USDT. El bot registra +13,39. En agosto
+  siguen en la cuenta (cota superior: incluye BTC, ETH y BNB, que pueden no ser
+  símbolos LONG del bot): entre −9 y −24 USDT, o algo peor. El bot registra +13,39. En agosto
   de 2026 registra +3,35 y Binance da entre −20 y −25.
 
 **Problema.** El PnL por trade es bruto (sin comisiones ni funding), y en LONG
@@ -1085,8 +1086,11 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
   2026-07-20 los LONG perdieron entre 9 y 24 USDT netos según Binance, mientras
   el registro del bot los mostraba en +13,39; los SHORT quedan cerca de cero.
   **Resuelto** (aprobado por el operador el 2026-12-03: "pausá longs"): el ciclo
-  no abre LONG nuevos (`config.LONG_ENTRIES_PAUSED`). Sigue escaneando y registra
-  cada señal LONG como rechazada con su puntaje, para medir lo que se evitó. Las
+  no abre LONG nuevos (`config.LONG_ENTRIES_PAUSED`). Cuando el ciclo igual
+  habría escaneado LONG (hay cupo de LONG por capital Spot y ninguna otra
+  pausa), registra la mejor señal como rechazada con su puntaje, también en el
+  snapshot de decisiones, para medir lo que se evitó. Sin capital en Spot no hay
+  escaneo ni registro. Las
   posiciones LONG abiertas se siguen gestionando; rebalance, SHORT, scoring,
   sizing y TP/SL no cambian. Reanudar requiere una nueva `bot_version`. Versión
   `v1.15-long-entry-pause` (capability `long-entry-pause-v1`).

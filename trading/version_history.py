@@ -441,7 +441,7 @@ VERSION_HISTORY = [
         'started_at': '2026-12-03T21:54:47Z',
         'ended_at': None,
         'capabilities': [
-            'New LONG entries are paused by operator decision (audit S-05); each would-be LONG signal is recorded as rejected with its score',
+            'New LONG entries are paused by operator decision (audit S-05); when the cycle would have scanned LONGs, the best candidate is recorded as rejected with its score',
             'Open LONG positions, rebalance and SHORT entries keep their previous behavior',
         ],
         'known_bugs': [

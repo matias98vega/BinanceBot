@@ -163,7 +163,7 @@ CAPABILITIES = (
                 ('v1.15-long-entry-pause',),
                 predecessor='closed-candle-volume-v1',
                 affects_execution=True, affects_observability=True,
-                notes='Operator-approved S-05: the cycle scans LONG candidates but opens none and records each would-be entry as a rejected signal with its score; BotState reports LONG entries as paused by the operator. Open LONG positions keep being managed; rebalance, SHORT entries, scoring, sizing, leverage and TP/SL levels are unchanged.'),
+                notes='Operator-approved S-05: the cycle opens no LONG; when it would have scanned LONGs it records the best candidate as a rejected signal with its score and relabels it rejected in the decision snapshot; BotState reports LONG entries as paused by the operator. Open LONG positions keep being managed; rebalance, SHORT entries, scoring, sizing, leverage and TP/SL levels are unchanged.'),
     _capability('version-metrics-v1', 'Trade metrics by opening version', 'DEPLOYED', '2026-07-20T19:00:34Z',
                 '4566c32', affects_observability=True),
     _capability('accounting-v2', 'Capital ledger schema v2 and bootstrap accounting', 'DEPLOYED',

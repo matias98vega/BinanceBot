@@ -168,6 +168,26 @@ class LongEntryPauseTests(_CycleHarness):
         self.assertEqual(7, rejected[0].kwargs['details']['score'])
         mocks['record_signal_evaluated'].assert_not_called()
 
+    def test_decision_snapshot_relabels_the_paused_candidate(self):
+        import market
+        market.LAST_DECISION_CANDIDATES['long'] = [
+            {'symbol': 'SOLUSDT', 'side': 'LONG', 'decision': 'accepted', 'reason': None},
+            {'symbol': 'ETHUSDT', 'side': 'LONG', 'decision': 'skipped', 'reason': 'not selected'},
+        ]
+        try:
+            market.mark_accepted_decision_rejected('long', 'SOLUSDT', cycle_runner.LONG_PAUSED_REASON)
+            records = market.get_last_decision_candidates()['long']
+        finally:
+            market.reset_decision_candidates()
+        self.assertEqual('rejected', records[0]['decision'])
+        self.assertEqual(cycle_runner.LONG_PAUSED_REASON, records[0]['reason'])
+        self.assertEqual('skipped', records[1]['decision'])
+
+    def test_paused_cycle_calls_the_relabel(self):
+        with patch.object(cycle_runner.market, 'mark_accepted_decision_rejected') as relabel:
+            self._run(_state(), long_candidate=dict(self.CANDIDATE), long_paused=True)
+        relabel.assert_called_once_with('long', 'SOLUSDT', cycle_runner.LONG_PAUSED_REASON)
+
     def test_pause_keeps_managing_open_longs_and_rebalancing(self):
         mocks = self._run(_state(positions=[_long()]), long_candidate=dict(self.CANDIDATE), long_paused=True)
         mocks['manage_long'].assert_called_once()

@@ -539,6 +539,7 @@ class CycleRunner:
                 # Operator pause (audit S-05): record the signal that would have
                 # been taken so its counterfactual can be measured, open nothing.
                 self.out(f'⏸️ LONG pausado por el operador: {best_long["symbol"]} score={best_long["score"]} (no se abre)')
+                market.mark_accepted_decision_rejected('long', best_long.get('symbol'), LONG_PAUSED_REASON)
                 try:
                     decision_timeline.record_signal_rejected(
                         best_long.get('symbol'), 'LONG', LONG_PAUSED_REASON,
