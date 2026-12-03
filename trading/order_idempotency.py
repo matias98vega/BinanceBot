@@ -238,16 +238,19 @@ def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_o
         if not hasattr(client, 'spot_signed'):
             raise
         outcome_unknown = False
+        ambiguous = is_ambiguous_post_error(error) or _duplicate_rejection(error)
         try:
             found = find_order_list(
                 client, payload['listClientOrderId'],
-                ambiguous=is_ambiguous_post_error(error) or _duplicate_rejection(error),
+                ambiguous=ambiguous,
                 sleep=sleep,
             )
         except Exception:
             # The direct lookup failed: try the open lists before giving up (F-29).
             found, readable = _find_open_list(client, payload['listClientOrderId'])
-            outcome_unknown = not readable
+            # An explicit rejection did not create the list; only an ambiguous
+            # error with no readable lookup leaves the outcome unknown.
+            outcome_unknown = ambiguous and not readable
         if found:
             found.setdefault('listClientOrderId', payload['listClientOrderId'])
             found['recovered_after_error'] = str(error)[:200]

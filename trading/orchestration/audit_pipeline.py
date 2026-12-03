@@ -253,10 +253,7 @@ def audit_orphans(state, binance, out_fn, safe_log_open_fn):
                     raise ValueError(f'precios inválidos: sl={sl} cur={cur} tp={tp} qty={qty}')
 
                 utils.send_alert(msg)
-                oco = order_idempotency.place_protective_oco(binance, oco_params, tag='a')
-                oco_id = str(oco.get('orderListId', ''))
-
-                state['positions'].append({
+                recovered = {
                     'id': f'long_{sym}_recovered_{int(time.time())}',
                     'direction': 'long',
                     'symbol': sym,
@@ -265,11 +262,30 @@ def audit_orphans(state, binance, out_fn, safe_log_open_fn):
                     'sl': sl,
                     'tp': tp,
                     'atr': atr,
-                    'oco_order_list_id': oco_id,
+                    'oco_order_list_id': '',
                     'entry_time': int(time.time()),
                     'partial_taken': False,
                     'trail_peak': cur,
-                })
+                }
+                try:
+                    oco = order_idempotency.place_protective_oco(binance, oco_params, tag='a')
+                except Exception as oco_error:
+                    if not getattr(oco_error, 'protective_outcome_unknown', False):
+                        raise
+                    # The OCO may exist (audit F-30): track the coins anyway so
+                    # the next cycle adopts the live OCO or re-places one; once
+                    # locked they would never be seen as an orphan again.
+                    recovered['protection_warning'] = 'oco_outcome_unknown'
+                    state['positions'].append(recovered)
+                    safe_log_open_fn(recovered, None, None, None)
+                    utils.save_state(state)
+                    warn = (f'\U0001f6a8 {asset} huérfano: no se pudo confirmar la OCO; '
+                            'se registra la posición y el próximo ciclo adopta o recoloca la protección')
+                    out_fn(warn)
+                    utils.send_alert(warn)
+                    continue
+                recovered['oco_order_list_id'] = str(oco.get('orderListId', ''))
+                state['positions'].append(recovered)
                 safe_log_open_fn(state['positions'][-1], None, None, None)
                 utils.save_state(state)
                 ok_msg = f'✅ {asset} recuperado: OCO colocado (SL=${sl:.4f} TP=${tp:.4f})'
