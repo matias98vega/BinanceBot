@@ -1195,6 +1195,7 @@ def get_live_capital_accounting_stats(
         'observed_spot_real': observation.get('spot_real'),
         'observed_futures_real': observation.get('futures_real'),
         'spot_untracked_coins_value': observation.get('spot_untracked_coins_value') if complete else None,
+        'spot_bnb_value': observation.get('spot_bnb_value') if complete else None,
     })
     if not complete:
         summary['accounting_status'] = 'INCOMPLETE_DATA'

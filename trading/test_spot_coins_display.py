@@ -21,6 +21,7 @@ class _Client:
             {'asset': 'USDT', 'free': '10', 'locked': '0'},
             {'asset': 'SOL', 'free': '0.5', 'locked': '0'},   # 0.4 managed + 0.1 remainder
             {'asset': 'NEAR', 'free': '1', 'locked': '0'},    # dust
+            {'asset': 'BNB', 'free': '0.01', 'locked': '0'},  # converted dust / fees
         ]}
 
     def futures_account(self):
@@ -34,7 +35,7 @@ def _observe(state):
     with patch.object(reconcile_capital_ledger, '_read_json',
                       side_effect=lambda path: state if path == reconcile_capital_ledger.STATE_FILE else {}), \
          patch.object(reconcile_capital_ledger, '_ticker_map',
-                      return_value={'SOLUSDT': 100.0, 'NEARUSDT': 3.0}):
+                      return_value={'SOLUSDT': 100.0, 'NEARUSDT': 3.0, 'BNBUSDT': 600.0}):
         return reconcile_capital_ledger.observe_capital(client=_Client())
 
 
@@ -43,9 +44,10 @@ class ObservationTests(unittest.TestCase):
         obs = _observe({'positions': [
             {'direction': 'long', 'symbol': 'SOLUSDT', 'quantity': 0.4, 'entry_price': 90.0}]})
         self.assertEqual([], obs['errors'])
-        self.assertAlmostEqual(10 + 50 + 3, obs['spot_real'])
-        # 0.1 SOL remainder (10) + NEAR (3)
+        self.assertAlmostEqual(10 + 50 + 3 + 6, obs['spot_real'])
+        # 0.1 SOL remainder (10) + NEAR (3); BNB is reported apart
         self.assertAlmostEqual(13.0, obs['spot_untracked_coins_value'])
+        self.assertAlmostEqual(6.0, obs['spot_bnb_value'])
 
     def test_incomplete_observation_reports_no_value(self):
         obs = _observe({'positions': [
@@ -79,9 +81,10 @@ class CapitalPageTests(unittest.TestCase):
 
     def test_page_shows_coins_and_total_with_one_observation(self):
         text, live = self._render({'observation_complete': True, 'observed_equity': 37.36,
-                                   'spot_untracked_coins_value': 7.36})
+                                   'spot_untracked_coins_value': 7.36, 'spot_bnb_value': 0.5})
         self.assertIn('Con monedas Spot (mercado): 37.36 USDT', text)
         self.assertIn('Monedas fuera de posiciones: 7.36 USDT', text)
+        self.assertIn('BNB: 0.50 USDT', text)
         self.assertEqual(1, live.call_count)
 
     def test_incomplete_observation_is_not_shown_as_zero(self):

@@ -65,7 +65,7 @@ Severidad:
 | F-31 | Alta | RESUELTO (instalado y desplegado 2026-12-03, `e89374c`) | El deploy nunca borra releases viejas y llena el disco |
 | F-32 | Alta | RESUELTO (desplegado 2026-12-03, `e89374c`) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
 | F-33 | Alta | RESUELTO para cierres nuevos; ajuste histórico aprobado (script en v1.17, lo aplica el operador) | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
-| F-34 | Alta | RESUELTO para cierres nuevos (mergeado; deploy pendiente); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
+| F-34 | Alta | RESUELTO para cierres nuevos (desplegado 2026-12-03 con v1.17, `9ac0b04`); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
 | F-35 | Media | RESUELTO (limpieza de polvo en v1.17; monedas visibles en Telegram, mergeado) | El capital de Telegram ignora las monedas que quedan en Spot |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
@@ -1026,7 +1026,7 @@ después de la primera limpieza de polvo. Versión `v1.17-dust-cleaning`.
 
 ## F-34 — El PnL registrado por trade es bruto y no coincide con el exchange
 
-- **Severidad:** Alta · **Estado:** RESUELTO para cierres nuevos (mergeado; deploy pendiente); comisión real del exchange pendiente
+- **Severidad:** Alta · **Estado:** RESUELTO para cierres nuevos (desplegado 2026-12-03 con v1.17, `9ac0b04`); comisión real del exchange pendiente
 - **Archivo:** escritores de `data/history/trades.jsonl` (`history.record_trade_close`
   y sus llamadores en `longs.py`, `shorts.py`, `sl_guardian.py`,
   `orchestration/position_lifecycle.py`).
@@ -1124,11 +1124,14 @@ hora. El `.env` puede desactivarla. Versión `v1.17-dust-cleaning`.
 **Visibilidad en Telegram.** La observación en vivo de solo lectura
 (`reconcile_capital_ledger.observe_capital`) calcula
 `spot_untracked_coins_value`: el valor de mercado de las monedas Spot menos el
-USDT y menos la cantidad de las posiciones LONG seguidas. La página Capital
-muestra "Con monedas Spot (mercado)" en Total y "Monedas fuera de posiciones"
-en Spot, con una sola observación por página; si la observación está
+USDT, BNB, USDC y FDUSD y menos la cantidad de las posiciones LONG seguidas;
+el BNB (comisiones y polvo convertido) se informa aparte. La página Capital
+muestra "Con monedas Spot (mercado)" en Total y "Monedas fuera de posiciones" y
+"BNB" en Spot, con una sola observación por página; si la observación está
 incompleta muestra "No disponible", nunca 0. `spot_real`, que usa el rebalance,
-no cambia. Cambio de UI, sin nueva `bot_version`.
+no cambia. Cambio de UI, sin nueva `bot_version`. Limitación conocida: un activo
+sin par USDT (por ejemplo, un token deslistado) vuelve incompleta toda la
+observación y la página muestra "No disponible".
 
 ---
 

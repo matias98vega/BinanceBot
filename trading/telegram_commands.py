@@ -1861,6 +1861,7 @@ def _capital_accounting_payload(metrics=None):
         'has_reliable_baseline': has_reliable_baseline,
         'observed_equity': summary.get('observed_equity'),
         'spot_untracked_coins_value': summary.get('spot_untracked_coins_value'),
+        'spot_bnb_value': summary.get('spot_bnb_value'),
     }
     return payload
 
@@ -2121,6 +2122,7 @@ class CapitalPage(MenuPage):
             f'Usado: {_fmt_money(metrics["spot_used"])}',
             f'Libre: {_fmt_money(_money_free(metrics.get("spot_real"), metrics.get("spot_used")))}',
             f'Monedas fuera de posiciones: {_fmt_money_or_unavailable(accounting.get("spot_untracked_coins_value"))}',
+            f'BNB: {_fmt_money_or_unavailable(accounting.get("spot_bnb_value"))}',
         ]
         if metrics.get('spot_reserved'):
             lines.append(f'Reserva: {_fmt_money(metrics.get("spot_reserved"))}')
