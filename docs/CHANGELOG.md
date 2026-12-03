@@ -4,7 +4,10 @@
 - Behavioral capability `execution-follow-ups-v1` is anchored to commit `e194d7451b2f4692aa926020115650b12df96349`.
 - A SHORT closed in several attempts books what each earlier unconfirmed close executed (audit F-28).
 - Protective OCO creation falls back to `openOrderList` when the direct lookup fails; the Guardian keeps a LONG whose coins are locked (or whose locked balance cannot be read) instead of treating it as closed (F-29).
-- Repeated alerts of an active episode no longer go to openclaw (F-21 follow-up).
+- A SHORT found flat, or closed by its native stop, also books its earlier unconfirmed closes and estimates only the rest at the mark price (F-28).
+- The Guardian ignores dust locks below the exchange minimums and reports an unreadable locked balance as `balance_unknown` (F-29).
+- openclaw does not receive again a message it already delivered in the active episode; failed sends and different messages still go through (F-21 follow-up).
+- Registered F-30: callers of the protective OCO still ignore an unknown outcome.
 - Deploys happen only with zero exposure, now the documented policy (F-12).
 
 # 2026-12-03 — Approved risk guards v1.12

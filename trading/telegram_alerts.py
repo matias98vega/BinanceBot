@@ -151,6 +151,41 @@ def is_alert_event_active(event_key):
         return False
 
 
+def openclaw_already_delivered(event_key, message):
+    """True when openclaw already got this exact message in the active episode."""
+    try:
+        if not event_key:
+            return False
+        state = _read_state()
+        events = state.get('event_conditions') if isinstance(state.get('event_conditions'), dict) else {}
+        current = events.get(_normalize_event_key(event_key))
+        return bool(
+            isinstance(current, dict)
+            and current.get('active') is True
+            and current.get('openclaw_message') == _normalize_text(message)[:500]
+        )
+    except Exception:
+        return False
+
+
+def record_openclaw_delivered(event_key, message):
+    """Remember that openclaw delivered this message for the active episode."""
+    try:
+        event_key = _normalize_event_key(event_key)
+        if not event_key:
+            return False
+        state = _read_state()
+        events = state.get('event_conditions') if isinstance(state.get('event_conditions'), dict) else {}
+        current = events.get(event_key)
+        if not isinstance(current, dict) or current.get('active') is not True:
+            return False
+        events[event_key] = {**current, 'openclaw_message': _normalize_text(message)[:500]}
+        state['event_conditions'] = events
+        return _write_state(state)
+    except Exception:
+        return False
+
+
 def rearm_alert_event(event_key):
     """Persist ACTIVE -> INACTIVE for one semantic alert episode."""
     event_key = _normalize_event_key(event_key)

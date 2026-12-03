@@ -162,6 +162,24 @@ class GuardianEpisodeTests(unittest.TestCase):
         _, _, saved, _ = self._alerts(client, state)
         self.assertEqual(saved[-1]['positions'][0][futures_close.UNCONFIRMED_CLOSES_KEY], [9001])
 
+    def test_guardian_native_stop_cleanup_books_earlier_close(self):
+        # F-28: a partial earlier close plus a native stop fill both count.
+        class _Client(OfflineFuturesClient):
+            def fut_signed(self, method, path, params=None):
+                if method == 'GET' and path == '/fapi/v1/order':
+                    self.calls.append((method, path, dict(params or {})))
+                    if int(params['orderId']) == 5000:
+                        return {'orderId': 5000, 'status': 'FILLED', 'executedQty': '0.6', 'avgPrice': '101'}
+                    return {'orderId': 111, 'status': 'FILLED', 'executedQty': '0.4', 'avgPrice': '106'}
+                return super().fut_signed(method, path, params)
+
+        state = _short_state()
+        state['positions'][0][futures_close.UNCONFIRMED_CLOSES_KEY] = [5000]
+        _, _, saved, _ = self._alerts(_Client(position_amt='0'), state)
+        expected = futures_close.short_pnl(100.0, 101.0, 0.6) + futures_close.short_pnl(100.0, 106.0, 0.4)
+        self.assertEqual(saved[-1]['positions'], [])
+        self.assertAlmostEqual(saved[-1]['total_pnl_usdt'], expected, places=6)
+
     def test_recovered_price_rearms_the_episode(self):
         client = OfflineFuturesClient(price=101.0)
         _, rearm, _, _ = self._alerts(client, _short_state())
@@ -234,6 +252,21 @@ class EarlierCloseBookingTests(unittest.TestCase):
         booked = [d for e, d in events if e == 'short_earlier_close_booked']
         self.assertEqual(booked[0]['unresolved_order_ids'], ['4242'])
         self.assertAlmostEqual(pnl, futures_close.short_pnl(100.0, 102.0, 1.0), places=8)
+
+    def test_flat_position_books_earlier_close_and_only_the_rest_at_mark(self):
+        import config
+        client = _OrderBook([], position_amt=['0', '0'], price=98.0)
+        client.orders[5000] = {'orderId': 5000, 'status': 'FILLED', 'executedQty': '0.6', 'avgPrice': '101'}
+        pos = _short()
+        pos[futures_close.UNCONFIRMED_CLOSES_KEY] = [5000]
+        events = []
+        action, _, pnl = self._manage(client, pos, events)
+        self.assertEqual(action, 'closed_tp')
+        expected = (futures_close.short_pnl(100.0, 101.0, 0.6)
+                    + (100.0 - 98.0) * 0.4 * (1 - config.FUTURES_FEE_RATE * 2))
+        self.assertAlmostEqual(pnl, expected, places=8)
+        self.assertNotIn(futures_close.UNCONFIRMED_CLOSES_KEY, pos)
+        self.assertIn('short_earlier_close_booked', [e for e, _ in events])
 
 
 if __name__ == '__main__':

@@ -456,15 +456,19 @@ def manage_short(pos, state):
     # return a row for this symbol with no short amount. An empty or malformed
     # response is unknown, never "flat" (it would cancel live protections).
     if _short_position_confirmed_flat(sym):
-        # Posición cerrada (TP ejecutado o liquidada)
-        pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+        # Posición cerrada (TP ejecutado o liquidada). Earlier unconfirmed
+        # closes are booked with their own fills and the rest is estimated at
+        # the current price (audit F-28).
+        earlier_pnl, earlier_executed = _settle_earlier_closes_on_flat(pos)
+        remaining = max(float(qty or 0) - earlier_executed, 0.0)
+        pnl = (entry - price_now) * remaining * (1 - config.FUTURES_FEE_RATE * 2)
         # The position is gone: cancel whichever protection is still live
         # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
         _cancel_short_protections(pos)
         if price_now < entry:
-            return 'closed_tp', price_now, pnl
+            return 'closed_tp', price_now, pnl + earlier_pnl
         else:
-            return 'closed_sl', price_now, abs(pnl) * -1
+            return 'closed_sl', price_now, abs(pnl) * -1 + earlier_pnl
 
     # SL check: guardian software actúa siempre que no haya SL nativo válido en el exchange.
     # Si hay sl_order_id registrado, verificamos que la orden siga activa.
@@ -667,7 +671,15 @@ def _close_short_market(symbol, qty, entry, price_now, pos=None):
     return status, pnl
 
 
-def _settle_earlier_closes(pos, pnl):
+def _settle_earlier_closes_on_flat(pos):
+    """(earlier_pnl, earlier_executed_qty) for a SHORT found flat (audit F-28)."""
+    if not pos.get(futures_close.UNCONFIRMED_CLOSES_KEY):
+        return 0.0, 0.0
+    total, details = _settle_earlier_closes(pos, 0.0, with_details=True)
+    return total, float((details or {}).get('earlier_executed_qty') or 0.0)
+
+
+def _settle_earlier_closes(pos, pnl, with_details=False):
     """Book what earlier unconfirmed closes executed (audit F-28)."""
     total, details = futures_close.settle_earlier_closes(BINANCE, pos, pnl)
     if details:
@@ -680,6 +692,8 @@ def _settle_earlier_closes(pos, pnl):
             )
         except Exception:
             pass
+    if with_details:
+        return total, details
     return total
 
 

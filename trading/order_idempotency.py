@@ -194,15 +194,21 @@ def find_order_list(client, list_client_id, *, ambiguous=True, sleep=None, delay
 
 
 def _find_open_list(client, list_client_id):
-    """The EXECUTING list with this listClientOrderId, or None (also on errors)."""
+    """(list, readable): the EXECUTING list with this listClientOrderId.
+
+    ``readable`` is False when openOrderList could not be read, so a read
+    error is never mistaken for a confirmed absence.
+    """
     try:
-        groups = client.spot_signed('GET', '/api/v3/openOrderList', {}) or []
+        groups = client.spot_signed('GET', '/api/v3/openOrderList', {})
     except Exception:
-        return None
-    for group in groups if isinstance(groups, list) else []:
+        return None, False
+    if not isinstance(groups, list):
+        return None, False
+    for group in groups:
         if isinstance(group, dict) and str(group.get('listClientOrderId') or '') == list_client_id:
-            return dict(group)
-    return None
+            return dict(group), True
+    return None, True
 
 
 def _duplicate_rejection(error):
@@ -240,8 +246,8 @@ def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_o
             )
         except Exception:
             # The direct lookup failed: try the open lists before giving up (F-29).
-            found = _find_open_list(client, payload['listClientOrderId'])
-            outcome_unknown = found is None
+            found, readable = _find_open_list(client, payload['listClientOrderId'])
+            outcome_unknown = not readable
         if found:
             found.setdefault('listClientOrderId', payload['listClientOrderId'])
             found['recovered_after_error'] = str(error)[:200]

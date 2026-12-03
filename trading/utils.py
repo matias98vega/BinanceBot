@@ -751,13 +751,14 @@ def send_alert(msg, event_key=None):
             return
     except Exception:
         pass
-    # An episode already alerted is a repeat for every channel, not only
-    # Telegram (audit F-21 follow-up): check before Telegram marks it active.
+    # openclaw skips a repeat only when it already delivered this exact
+    # message in the active episode (audit F-21 follow-up); a failed send or
+    # a different message on the same key still reaches it.
     repeat = False
     if event_key:
         try:
-            from telegram_alerts import is_alert_event_active
-            repeat = is_alert_event_active(event_key)
+            from telegram_alerts import openclaw_already_delivered
+            repeat = openclaw_already_delivered(event_key, msg)
         except Exception:
             repeat = False
     try:
@@ -815,12 +816,15 @@ def send_alert(msg, event_key=None):
     if repeat:
         return
     try:
-        subprocess.run([
+        result = subprocess.run([
             'openclaw', 'message', 'send',
             '--channel', 'jarvis',
             '--target', config.ALERT_TARGET,
             '--message', msg
         ], timeout=10, capture_output=True)
+        if event_key and getattr(result, 'returncode', 1) == 0:
+            from telegram_alerts import record_openclaw_delivered
+            record_openclaw_delivered(event_key, msg)
     except Exception:
         pass
 

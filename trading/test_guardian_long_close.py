@@ -58,7 +58,12 @@ class GuardianLongCloseTests(unittest.TestCase):
 
     def test_unreadable_locked_balance_is_not_already_closed(self):
         status = self._zero_free({'side_effect': TimeoutError('simulated')})
-        self.assertEqual(status, 'locked')
+        self.assertEqual(status, 'balance_unknown')
+
+    def test_dust_lock_does_not_keep_a_closed_position(self):
+        # A lock below the exchange minimums cannot be an untracked OCO.
+        status = self._zero_free({'return_value': {'balances': [{'asset': 'ETH', 'free': '0', 'locked': '0.0001'}]}})
+        self.assertEqual(status, 'already_closed')
 
     def test_sell_with_no_execution_is_not_closed(self):
         with patch.object(sl_guardian.BINANCE, 'get_spot_filters', return_value=FILTERS), \

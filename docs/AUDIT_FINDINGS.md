@@ -61,6 +61,7 @@ Severidad:
 | F-27 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
 | F-28 | Baja | RESUELTO (mergeado; deploy pendiente) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
 | F-29 | Media | RESUELTO (mergeado; deploy pendiente) | OCO de protección con resultado desconocido fuera de la entrada LONG |
+| F-30 | Media | ABIERTO | Los llamadores de la OCO protectora ignoran un resultado desconocido |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -614,9 +615,10 @@ exacto del mensaje, y este incluye el precio, así que no deduplica.
 `short_close:<id>`. El episodio se rearma cuando el cierre se confirma o el
 precio vuelve del lado sano del SL. Un cierre aceptado pero sin confirmar
 (posible ejecución parcial) usa su propio episodio (`:unconfirmed`), así no lo
-oculta un "no enviado" anterior. Desde v1.13 una alerta repetida de un episodio
-activo tampoco va al canal openclaw; `critical_alerts` del Guardian (stdout)
-sigue listándolas en cada corrida.
+oculta un "no enviado" anterior. Desde v1.13 openclaw no recibe de nuevo un
+mensaje que ya entregó en el episodio activo (se registra solo si el envío
+terminó bien; un mensaje distinto en la misma clave sí se envía);
+`critical_alerts` del Guardian (stdout) sigue listándolas en cada corrida.
 Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`).
 
 ## F-22 — Reintento de cierre SHORT no confirmado sin releer el tamaño real
@@ -831,7 +833,10 @@ la posición (`unconfirmed_close_order_ids`; el Guardian persiste el estado
 para conservarlo). Cuando un cierre posterior se confirma, se suma al PnL del
 trade lo que ejecutaron esas órdenes (`futures_close.settle_earlier_closes`),
 con un evento `short_earlier_close_booked`; las órdenes que no se pueden leer
-quedan listadas en `unresolved_order_ids`. Versión `v1.13-execution-follow-ups`.
+quedan listadas en `unresolved_order_ids`. Lo mismo vale cuando la posición
+aparece ya plana (ciclo) o la cerró el SL nativo (Guardian): esas órdenes se
+contabilizan con su fill y solo el resto se estima a precio de mercado.
+Versión `v1.13-execution-follow-ups`.
 
 
 ## F-29 — OCO de protección con resultado desconocido fuera de la entrada LONG
@@ -853,14 +858,38 @@ puede limpiarse como `already_closed` con la OCO viva.
 llamadores adopten la lista enviada (`protective_list_client_id` ya viaja en
 la excepción) antes de borrar ids o marcar la posición sin protección.
 
----
-
 **Resolución.** Si la consulta directa por `listClientOrderId` falla,
 `place_protective_oco` busca la lista en `openOrderList` antes de rendirse; el
-error marca `protective_outcome_unknown` cuando ninguna consulta pudo
-descartarla. El Guardian ya no da por cerrado un LONG sin saldo libre si hay
-saldo bloqueado (o no se puede leer): devuelve `locked`, conserva la posición
-y alerta CRITICAL. Versión `v1.13-execution-follow-ups`.
+error marca `protective_outcome_unknown` solo cuando tampoco se pudo leer
+`openOrderList`. El Guardian ya no da por cerrado un LONG sin saldo libre si
+hay saldo bloqueado por encima de los mínimos del exchange: devuelve `locked`,
+conserva la posición y alerta CRITICAL; si el saldo bloqueado no se puede leer
+devuelve `balance_unknown`. Que los llamadores (trailing, `_recolocar_oco`,
+parcial, cierre preventivo, auditoría de huérfanos) adopten la lista cuando el
+resultado es desconocido queda como F-30. Versión `v1.13-execution-follow-ups`.
+
+
+## F-30 — Los llamadores de la OCO protectora ignoran un resultado desconocido
+
+- **Severidad:** Media · **Estado:** ABIERTO
+- **Archivo:** llamadores de `order_idempotency.place_protective_oco`
+  (trailing, `_recolocar_oco`, parcial, cierre preventivo, auditoría de
+  huérfanos).
+- **Origen:** revisión independiente del PR #17.
+
+**Problema.** `place_protective_oco` marca `protective_outcome_unknown` y
+`protective_list_client_id` en el error, pero ningún llamador los lee: ante
+un timeout del POST con todas las consultas caídas siguen borrando el id de
+la OCO o marcando la posición sin protección, aunque la OCO pueda existir.
+Desde v1.13 el Guardian ya no limpia esa posición como cerrada (alerta
+`locked`), así que el riesgo es una alerta CRITICAL persistente y una OCO
+viva sin seguimiento, no una pérdida de la posición.
+
+**Corrección propuesta.** Cuando `protective_outcome_unknown` es True, conservar
+el id anterior o guardar `protective_list_client_id` como pendiente, y que el
+ciclo siguiente la adopte desde `openOrderList`.
+
+---
 
 
 ## Observaciones de estrategia
@@ -902,4 +931,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-23, F-22, F-21, F-15 | [PR #14](https://github.com/matias98vega/BinanceBot/pull/14) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |
 | 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | [PR #15](https://github.com/matias98vega/BinanceBot/pull/15) | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |
 | 2026-12-03 | F-10, F-14, S-04 | [PR #16](https://github.com/matias98vega/BinanceBot/pull/16) (v1.12) | Aprobados por el operador: blacklist por 3 SL persistente, reglas de riesgo del ciclo en el Guardian y límite total de 3 posiciones |
-| 2026-12-03 | F-12, F-28, F-29, F-21 (openclaw) | PR #17 (v1.13) | Deploy solo con exposición cero como política; PnL de cierres SHORT previos; OCO con resultado desconocido y saldo bloqueado; alertas repetidas fuera de openclaw |
+| 2026-12-03 | F-12, F-28, F-29, F-21 (openclaw) | [PR #17](https://github.com/matias98vega/BinanceBot/pull/17) (v1.13) | Deploy solo con exposición cero como política; PnL de cierres SHORT previos; OCO con resultado desconocido y saldo bloqueado; alertas repetidas fuera de openclaw |

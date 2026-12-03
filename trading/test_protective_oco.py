@@ -125,11 +125,28 @@ class ProtectiveOcoTests(unittest.TestCase):
         error = FakeBinanceError('Service unavailable', code=-1001, status=503)
         with _lose_response(client, error), \
              patch.object(order_idempotency, 'find_order_list', side_effect=RuntimeError('lookup down')), \
-             patch.object(order_idempotency, '_find_open_list', return_value=None):
+             patch.object(order_idempotency, '_find_open_list', return_value=(None, False)):
             with self.assertRaises(FakeBinanceError) as caught:
                 self.place(client)
         self.assertIs(caught.exception, error)
         self.assertTrue(caught.exception.protective_outcome_unknown)
+
+    def test_list_absent_from_readable_open_lists_is_not_unknown(self):
+        # The open lists were read and the sent list is not live: not unknown.
+        client = _client()
+        error = FakeBinanceError('Service unavailable', code=-1001, status=503)
+        with patch.object(client, 'spot_signed', wraps=client.spot_signed) as signed, \
+             patch.object(order_idempotency, 'find_order_list', side_effect=RuntimeError('lookup down')):
+            def _post_fails(method, path, params=None):
+                if method == 'POST':
+                    raise error
+                if path == '/api/v3/openOrderList':
+                    return []
+                raise AssertionError(path)
+            signed.side_effect = _post_fails
+            with self.assertRaises(FakeBinanceError) as caught:
+                self.place(client)
+        self.assertFalse(caught.exception.protective_outcome_unknown)
 
     def test_confirmed_absence_is_not_flagged_unknown(self):
         client = _client()
