@@ -105,6 +105,12 @@ def _run():
                             details={'price': price, 'sl': sl, 'status': close_status},
                             related_trade_id=pos.get('id'),
                         )
+                        if close_status in ('failed', 'balance_unknown'):
+                            utils.send_alert(
+                                f'\U0001f6a8 GUARDIAN: no se pudo cerrar LONG {sym} bajo SL '
+                                f'({close_status}). La posición sigue abierta; se reintenta '
+                                f'en el próximo ciclo del Guardian.'
+                            )
 
             elif direction == 'short':
                 price = BINANCE.get_fut_price(sym)

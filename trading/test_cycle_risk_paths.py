@@ -142,5 +142,49 @@ class CycleRiskPathTests(unittest.TestCase):
         mocks['rebalance'].assert_called_once()
 
 
+class PostCloseRebalanceTests(unittest.TestCase):
+    """A close inside a paused cycle must not move funds (F-04 review)."""
+
+    def _close(self, state, btc=BTC_OK):
+        from orchestration import position_lifecycle
+        pos = dict(_long(), exit_quantity=1.0)
+        state['positions'] = [pos]
+        state.setdefault('daily_start_capital', 1000.0)
+        binance = Mock()
+        binance.get_usdt_spot.return_value = 100.0
+        binance.get_total_futures.return_value = 100.0
+        with patch.object(position_lifecycle.rebalance, 'rebalance', return_value=(False, '')) as rb, \
+             patch('utils.save_state'), patch('utils.send_alert'), patch('utils.log_analysis'), \
+             patch('utils.format_trade_close_alert', return_value='', create=True), \
+             patch('decision_timeline.record_event'):
+            try:
+                position_lifecycle.handle_close(state, pos, 'closed_tp', 11.0, 1.0, dict(btc), binance, Mock(), Mock())
+            except Exception as exc:  # pragma: no cover - surfaced in the assertion below
+                self.fail(f'handle_close raised {exc!r}')
+        return rb
+
+    def test_reason_helper(self):
+        from orchestration.position_lifecycle import rebalance_skip_reason
+        now = 1000.0
+        self.assertIsNone(rebalance_skip_reason({'status': 'active'}, BTC_OK, now=now))
+        self.assertEqual(rebalance_skip_reason({'status': 'paused'}, BTC_OK, now=now), 'bot pausado')
+        self.assertEqual(rebalance_skip_reason({'pause_until': now + 60}, BTC_OK, now=now), 'circuit breaker activo')
+        self.assertIsNone(rebalance_skip_reason({'pause_until': now - 60}, BTC_OK, now=now))
+        self.assertEqual(rebalance_skip_reason({}, BTC_ERROR, now=now), 'contexto BTC no disponible')
+        self.assertEqual(rebalance_skip_reason({}, None, now=now), 'contexto BTC no disponible')
+
+    def test_close_during_daily_pause_does_not_rebalance(self):
+        self._close(_state(status='paused')).assert_not_called()
+
+    def test_close_during_breaker_does_not_rebalance(self):
+        self._close(_state(pause_until=int(time.time()) + 3600)).assert_not_called()
+
+    def test_close_with_btc_unavailable_does_not_rebalance(self):
+        self._close(_state(), btc=BTC_ERROR).assert_not_called()
+
+    def test_normal_close_still_rebalances(self):
+        self._close(_state()).assert_called_once()
+
+
 if __name__ == '__main__':
     unittest.main()

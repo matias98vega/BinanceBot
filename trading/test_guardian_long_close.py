@@ -79,7 +79,7 @@ class GuardianLongCloseTests(unittest.TestCase):
              patch.object(sl_guardian, 'ANALYTICS', Mock()), \
              patch('utils.load_state', return_value=state), \
              patch('utils.save_state', side_effect=lambda s: saved.append(json.loads(json.dumps(s)))), \
-             patch('utils.send_alert'), \
+             patch('utils.send_alert') as alert, \
              patch('decision_timeline.record_guardian_event'):
             sl_guardian._run()
 
@@ -87,6 +87,7 @@ class GuardianLongCloseTests(unittest.TestCase):
         self.assertEqual([p['id'] for p in final['positions']], ['long_ETHUSDT_1'])
         self.assertEqual(final['trade_count'], 0)
         post.assert_not_called()
+        self.assertTrue(any('no se pudo cerrar LONG ETHUSDT' in str(c.args[0]) for c in alert.call_args_list))
 
 
 if __name__ == '__main__':

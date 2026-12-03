@@ -51,6 +51,17 @@ class AtomicSaveStateTests(unittest.TestCase):
         with open(real, encoding='utf-8') as handle:
             self.assertEqual(json.load(handle)['positions'], [])
 
+    def test_existing_file_mode_is_preserved(self):
+        with open(self.path, 'w', encoding='utf-8') as handle:
+            handle.write('{}')
+        os.chmod(self.path, 0o644)
+        utils.save_state({'positions': []})
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o644)
+
+    def test_new_file_is_private(self):
+        utils.save_state({'positions': []})
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
 
 class SaveAfterOpenTests(unittest.TestCase):
     def test_new_position_is_saved_even_if_the_cycle_fails_afterwards(self):
