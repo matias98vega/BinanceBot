@@ -40,9 +40,9 @@ Severidad:
 | F-06 | Alta | RESUELTO (mergeado; deploy pendiente) | `save_state` no es atómico |
 | F-07 | Alta | RESUELTO (mergeado; deploy pendiente) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
 | F-08 | Alta | RESUELTO (mergeado; deploy pendiente) | Fallo de contexto BTC opera como `neutral` (fail-open) |
-| F-09 | Media | RESUELTO (PR pendiente de merge) | Carrera en el lock: un lock vacío se considera stale y se borra |
+| F-09 | Media | RESUELTO (mergeado; deploy pendiente) | Carrera en el lock: un lock vacío se considera stale y se borra |
 | F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
-| F-11 | Media | RESUELTO (PR pendiente de merge) | Tests que llaman a Binance real |
+| F-11 | Media | RESUELTO (mergeado; deploy pendiente) | Tests que llaman a Binance real |
 | F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
 | F-13 | Baja | ABIERTO | Tests dependientes del orden de importación y con `sleep` reales |
 | F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
@@ -314,7 +314,7 @@ preventivos por momentum y empuja el rebalance hacia 50/50 con datos falsos.
 
 ## F-09 — Carrera en el lock
 
-- **Severidad:** Media · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); deploy pendiente)
 - **Archivo:** `trading/utils.py:1114` (`_lock_is_stale`, `_remove_stale_lock`).
 
 **Problema.** Si el archivo de lock está vacío (entre su creación y la escritura
@@ -361,7 +361,7 @@ atómica, ver F-18).
 
 ## F-11 — Tests que llaman a Binance real
 
-- **Severidad:** Media · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); deploy pendiente)
 - **Archivos:** `trading/test_rebalance.py` (5 tests `test_telegram_*`), rutas
   `telegram_commands._render_page('capital')` →
   `analytics_engine.get_live_capital_accounting_stats` →
@@ -670,3 +670,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-12 (mitigación) | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Vaciado de entradas mientras un deploy espera cero exposición |
 | 2026-12-03 | F-24 (posición) | acción del operador | Cierre autorizado de `long_BNBUSDT_1796142975` (0.017 BNB a 563.49, +0.0646 USDT netos) |
 | 2026-12-03 | F-04, F-05, F-06, F-07, F-08 | [PR #9](https://github.com/matias98vega/BinanceBot/pull/9) | Gestión en pausa, guardado inmediato y atómico, Guardian LONG con saldo desconocido, sin operar sin contexto BTC |
+| 2026-12-03 | F-09, F-11 | [PR #10](https://github.com/matias98vega/BinanceBot/pull/10) | Lock de proceso permanente (sin carrera bot/Guardian) y tests sin acceso a Binance real |
