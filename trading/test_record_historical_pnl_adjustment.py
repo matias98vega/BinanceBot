@@ -82,8 +82,18 @@ class HistoricalAdjustmentTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn('no hace falta', msg)
 
+    def test_open_positions_block_the_apply(self):
+        def with_position():
+            obs = _observer(31.70)()
+            obs['open_positions_at_bootstrap'] = [{'symbol': 'XUSDT', 'side': 'SHORT', 'unrealized_pnl': 0.0}]
+            return obs
+        ok, msg, _ = adj.apply(-19.60, ledger_file=self.ledger, observer=with_position)
+        self.assertFalse(ok)
+        self.assertIn('posiciones abiertas', msg)
+        self.assertEqual(1, len(self._rows()))
+
     def test_test_process_never_writes_the_real_ledger(self):
-        with patch.object(adj, 'plan', return_value={
+        with patch.object(adj, 'plan', return_value={'open_positions': 0,
                 'ledger_file': capital_ledger._PRODUCTION_LEDGER_FILE, 'already_booked': False,
                 'observation_complete': True, 'accounting_status': 'UNEXPLAINED_DIFFERENCE',
                 'difference': -1.0}), \

@@ -1016,7 +1016,8 @@ trade por trade. `trading/record_historical_pnl_adjustment.py` es de solo
 lectura por defecto (consultas firmadas GET, sin órdenes) y muestra la
 diferencia; con `--apply --amount X` escribe un único `realized_pnl`
 (`reference_id = historical-pnl-adjustment-pre-v1.16`) solo si la observación
-está completa, el estado es `UNEXPLAINED_DIFFERENCE`, la diferencia recién
+está completa, no hay posiciones abiertas (su PnL no realizado se valúa sin
+comisiones), el estado es `UNEXPLAINED_DIFFERENCE`, la diferencia recién
 calculada coincide con X (tolerancia 0,50) y el ajuste no existe. No reescribe
 ni borra líneas del ledger. Lo ejecuta el operador en el VPS, idealmente
 después de la primera limpieza de polvo. Versión `v1.17-dust-cleaning`.
@@ -1115,7 +1116,10 @@ aprobación del operador.
 `AUTO_CLEAN_DUST` pasa a `True` y `DUST_CLEAN_DRY_RUN` a `False` por defecto:
 los lunes (`DUST_CLEAN_DAY`) el ciclo convierte a BNB, un activo por hora, las
 monedas de menos de 5 USDT. Nunca convierte USDT, USDC ni BNB, ni las monedas de
-una posición LONG que el bot sigue. El `.env` puede desactivarla. Pendiente:
+una posición LONG que el bot sigue. Un error transitorio (red, 429, 5xx) se
+reintenta a la hora siguiente; solo los rechazos definitivos cierran la semana.
+En simulación informa una vez y cierra la semana, en lugar de repetirse cada
+hora. El `.env` puede desactivarla. Pendiente:
 mostrar en la página Capital el valor de las monedas Spot. Versión
 `v1.17-dust-cleaning`.
 

@@ -354,8 +354,12 @@ def maybe_clean_dust(state, binance, out_fn):
     if assets:
         logging.warning('DUST CLEAN RESULT assets=%s dry_run=%s message=%s', assets, dust_dry_run, msg)
         out_fn(f'🧹 Polvo: {msg}')
-        if not dust_dry_run:
-            utils.send_alert(f'Polvo convertido: {msg}')
+        if dust_dry_run:
+            # A simulation converts nothing: report once and close the week.
+            state['last_dust_clean'] = now
+            state['dust_in_progress'] = False
+            return
+        utils.send_alert(f'Polvo convertido: {msg}')
         state['last_dust_conversion'] = now
         state['dust_in_progress'] = True
     elif 'Rate limit' in msg:

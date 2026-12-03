@@ -9,8 +9,8 @@ as realized trading PnL.
 Default mode is read-only: it observes the account (signed GETs only, no
 orders, no transfers) and prints the difference. ``--apply --amount X`` writes
 one ``realized_pnl`` record only if the freshly computed difference is within
-``--tolerance`` of X, the observation is complete, the status is
-UNEXPLAINED_DIFFERENCE and the adjustment was not booked before. It never
+``--tolerance`` of X, the observation is complete, no position is open, the
+status is UNEXPLAINED_DIFFERENCE and the adjustment was not booked before. It never
 rewrites or deletes ledger lines.
 """
 
@@ -40,6 +40,7 @@ def plan(ledger_file=None, observer=None):
         'trading_pnl_net': summary.get('trading_pnl_net'),
         'accounting_start': summary.get('accounting_start_timestamp'),
         'already_booked': bool(existing),
+        'open_positions': len(summary.get('current_unrealized_pnl_by_position') or []),
     }
 
 
@@ -51,6 +52,8 @@ def apply(amount, tolerance=DEFAULT_TOLERANCE, ledger_file=None, observer=None):
         return False, 'ya registrado; no se escribe nada', current
     if not current['observation_complete']:
         return False, 'observación incompleta; no se escribe nada', current
+    if current['open_positions']:
+        return False, 'hay posiciones abiertas; aplicar sin posiciones para no dejar diferencias de comisiones', current
     if current['accounting_status'] != 'UNEXPLAINED_DIFFERENCE':
         return False, f"estado {current['accounting_status']}; no hace falta ajuste", current
     difference = current['difference']
@@ -75,7 +78,7 @@ def apply(amount, tolerance=DEFAULT_TOLERANCE, ledger_file=None, observer=None):
 
 def _print(state):
     for key in ('accounting_status', 'observation_complete', 'observed_equity', 'expected_equity',
-                'difference', 'trading_pnl_net', 'accounting_start', 'already_booked'):
+                'difference', 'trading_pnl_net', 'accounting_start', 'already_booked', 'open_positions'):
         print(f'{key}: {state.get(key)}')
 
 

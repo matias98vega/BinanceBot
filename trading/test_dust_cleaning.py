@@ -162,5 +162,59 @@ class DustCleaningEnabledTests(unittest.TestCase):
         self.assertGreater(state['last_dust_clean'], 0)
 
 
+    def _convert_with_error(self, error):
+        account = {'balances': [{'asset': 'NEAR', 'free': '0.4', 'locked': '0'}]}
+        prices = [{'symbol': 'NEARUSDT', 'price': '3'}]
+        with patch('utils.get_spot_account', return_value=account), \
+             patch('urllib.request.urlopen', return_value=self._price_response(prices)), \
+             patch('utils.spot_signed', side_effect=error):
+            return utils.clean_dust(dry_run=False)
+
+    def test_transient_failures_are_retried_not_ended(self):
+        import io
+        import urllib.error
+        for error in (urllib.error.URLError('timeout'),
+                      urllib.error.HTTPError('u', 503, 'down', {}, io.BytesIO(b'')),
+                      urllib.error.HTTPError('u', 429, 'slow', {}, io.BytesIO(b''))):
+            assets, msg = self._convert_with_error(error)
+            self.assertEqual([], assets)
+            self.assertNotIn('Ningún activo', msg)
+            self.assertIn('transitorio', msg)
+
+    def test_rejected_assets_end_the_run(self):
+        import io
+        import urllib.error
+        _, msg = self._convert_with_error(
+            urllib.error.HTTPError('u', 400, 'bad', {}, io.BytesIO(b'{"code":-1}')))
+        self.assertIn('Ningún activo', msg)
+
+    def test_transient_failure_keeps_the_weekly_run_open(self):
+        state = {'last_dust_clean': 0, 'last_dust_conversion': 0, 'dust_in_progress': True}
+        binance = Mock()
+        binance.clean_dust.return_value = ([], 'Conversión de polvo fallida por un error transitorio; se reintenta')
+        with patch.object(config, 'AUTO_CLEAN_DUST', True), \
+             patch.object(config, 'DUST_CLEAN_DRY_RUN', False):
+            audit_pipeline.maybe_clean_dust(state, binance, Mock())
+        self.assertTrue(state['dust_in_progress'])
+        self.assertEqual(0, state['last_dust_clean'])
+        self.assertGreater(state['last_dust_conversion'], 0)
+
+    def test_dry_run_reports_once_and_closes_the_week(self):
+        state = {'last_dust_clean': 0, 'last_dust_conversion': 0}
+        binance = Mock()
+        binance.clean_dust.return_value = (['SOL'], '[DRY] Convertiria SOL')
+        out = Mock()
+        with patch.object(config, 'AUTO_CLEAN_DUST', True), \
+             patch.object(config, 'DUST_CLEAN_DRY_RUN', True), \
+             patch.object(config, 'DUST_CLEAN_DAY', time.gmtime().tm_wday), \
+             patch('utils.send_alert') as send_alert:
+            audit_pipeline.maybe_clean_dust(state, binance, out)
+            audit_pipeline.maybe_clean_dust(state, binance, out)
+        binance.clean_dust.assert_called_once()
+        send_alert.assert_not_called()
+        self.assertFalse(state['dust_in_progress'])
+        self.assertGreater(state['last_dust_clean'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()
