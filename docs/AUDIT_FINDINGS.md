@@ -34,7 +34,7 @@ Severidad:
 |---|---|---|---|
 | F-01 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT crashea al imprimir la alerta de SL |
 | F-02 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
-| F-03 | Crítica | ABIERTO | Órdenes MARKET de entrada pueden duplicarse ante timeout |
+| F-03 | Crítica | RESUELTO (PR pendiente de merge) | Órdenes MARKET de entrada pueden duplicarse ante timeout |
 | F-04 | Alta | ABIERTO | En pausa, el ciclo no gestiona posiciones abiertas |
 | F-05 | Alta | ABIERTO | Una posición recién abierta puede no guardarse en `state.json` |
 | F-06 | Alta | ABIERTO | `save_state` no es atómico |
@@ -50,10 +50,11 @@ Severidad:
 | F-16 | Baja | ABIERTO | Deriva documental de versiones |
 | F-17 | Baja | ABIERTO | Comentarios con encoding deteriorado (mojibake) |
 | F-18 | Baja | ABIERTO | `blacklist_dynamic.json` versionado y con escritura no atómica |
-| F-19 | Crítica | RESUELTO (PR pendiente de merge) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
-| F-20 | Media | RESUELTO (PR pendiente de merge) | Un error transitorio borra `sl_order_id` del estado |
+| F-19 | Crítica | RESUELTO (mergeado; deploy pendiente) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
+| F-20 | Media | RESUELTO (mergeado; deploy pendiente) | Un error transitorio borra `sl_order_id` del estado |
 | F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
 | F-22 | Baja | ABIERTO | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
+| F-23 | Media | ABIERTO | Creación de OCO de protección sin id idempotente |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -146,7 +147,7 @@ posición, se cancelaron las órdenes 111 y 222 y se contabilizaron -9.99 USDT.
 
 ## F-03 — Órdenes MARKET de entrada pueden duplicarse ante timeout
 
-- **Severidad:** Crítica · **Estado:** ABIERTO · **Requiere autorización** (payloads/órdenes)
+- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivos:** `trading/utils.py:200` (`_urlopen`), `trading/longs.py:190`,
   `trading/shorts.py:216`.
 
@@ -158,13 +159,32 @@ No se usa `newClientOrderId` ni se consulta si la orden anterior se ejecutó.
 **Impacto.** Si Binance ejecutó la orden pero la respuesta se perdió, se abre una
 segunda posición y el estado solo registra la última.
 
-**Corrección propuesta.**
+### Resolución
 
-1. Ningún POST de orden se reintenta en la capa HTTP.
-2. Cada orden de entrada usa un `newClientOrderId` determinístico.
-3. Ante resultado incierto, se consulta `GET order` por `origClientOrderId`
-   antes de reintentar.
-4. Agregar un test con FakeBinanceClient que simule timeout con orden ejecutada.
+- **Capa HTTP:** `_urlopen` ya no reenvía, ante un timeout, un reset o un 5xx,
+  los POST que pueden abrir exposición o mover fondos: órdenes Spot, órdenes
+  Futures que no son `reduceOnly`, transferencias entre wallets (rebalance) y
+  conversión de dust. Los rate limits (429/418) se siguen reintentando, porque
+  Binance los rechaza antes de procesarlos. Las órdenes de protección
+  `reduceOnly` y los GET mantienen el reintento: un duplicado no puede abrir
+  posición y perder un SL sería peor.
+- **Entradas (`open_long` y `open_short`):** cada intento lleva su propio
+  `newClientOrderId` (`trading/order_idempotency.py`). Ante un error ambiguo,
+  la orden se consulta por ese id antes de reenviar:
+  - si se ejecutó, se usa ese resultado y no se envía otra orden;
+  - si Binance confirma dos veces que no existe, se reintenta con un id nuevo;
+  - si no se puede determinar, no se reintenta: alerta `URGENTE` y evento
+    `order_outcome_unknown`. La auditoría de huérfanos (Spot) o la
+    reconciliación Futures toman la posición si llegó a abrirse.
+- **Otros cambios:** los SHORT dejan de reintentar errores 4xx determinísticos
+  (igual que los LONG desde v1.4). `_ensure_leverage` reintenta explícitamente,
+  porque es idempotente y antes dependía del reintento HTTP.
+- **Prevención:** `trading/test_order_idempotency.py` cubre orden ejecutada con
+  respuesta perdida (Spot y Futures), resultado indeterminado, orden nunca
+  colocada, clasificación de errores y reenvío en la capa HTTP. 9 casos
+  fallaban con el código anterior, incluida la duplicación de la posición. El
+  `FakeBinanceClient` ahora responde -2013 ante un id desconocido, como
+  Binance.
 
 ## F-04 — En pausa, el ciclo no gestiona posiciones abiertas
 
@@ -350,7 +370,7 @@ está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
 
 ## F-19 — `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #5](https://github.com/matias98vega/BinanceBot/pull/5); deploy pendiente)
 - **Archivo:** `trading/shorts.py:553` (`_close_short_market`), llamado desde
   `manage_short` (SL por software y salidas por estancamiento).
 - **Origen:** revisión independiente del PR #1.
@@ -386,7 +406,7 @@ posición y `_cancel_tp` cancela el TP.
 
 ## F-20 — Un error transitorio borra `sl_order_id` del estado
 
-- **Severidad:** Media · **Estado:** RESUELTO (PR pendiente de merge)
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #5](https://github.com/matias98vega/BinanceBot/pull/5); deploy pendiente)
 - **Archivo:** `trading/shorts.py:436` (`manage_short`).
 - **Origen:** revisión independiente del PR #1.
 
@@ -432,6 +452,22 @@ hay un test a nivel `CycleRunner` de la acción `close_failed`.
 la cantidad; usar `event_key` estable en la alerta; agregar el test de
 `CycleRunner`.
 
+## F-23 — Creación de OCO de protección sin id idempotente
+
+- **Severidad:** Media · **Estado:** ABIERTO
+- **Archivo:** `trading/longs.py` (bucle `OCO_MAX_RETRIES` y recolocación de OCO).
+- **Origen:** corrección de F-03.
+
+**Problema.** Desde F-03 la capa HTTP ya no reenvía la creación de una OCO,
+pero el bucle de `open_long` sí la reintenta ante cualquier error. Si una OCO
+se creó y su respuesta se perdió, el reintento falla por balance bloqueado
+(-2010) y el flujo puede terminar en recálculo de balance, venta de emergencia
+o `recovery_pending`, en lugar de reconocer la OCO existente.
+
+**Corrección propuesta.** Enviar `listClientOrderId` determinístico y, ante un
+resultado ambiguo, consultar `GET /api/v3/orderList` por ese id antes de
+reintentar, con el mismo patrón de `order_idempotency`.
+
 ---
 
 ## Observaciones de estrategia
@@ -458,3 +494,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | — | [PR #2](https://github.com/matias98vega/BinanceBot/pull/2), [PR #3](https://github.com/matias98vega/BinanceBot/pull/3) | Trabajo de Codex que estaba solo en el VPS, rescatado e integrado |
 | 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
 | 2026-12-01 | F-19, F-20 | [PR #5](https://github.com/matias98vega/BinanceBot/pull/5) | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |
+| 2026-12-03 | F-03 | PR pendiente | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |

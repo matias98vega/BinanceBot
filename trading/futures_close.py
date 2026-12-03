@@ -23,7 +23,7 @@ def short_pnl(entry, fill, qty):
     return (entry - fill) * qty * (1 - config.FUTURES_FEE_RATE * 2)
 
 
-def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sleep=time.sleep,
+def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sleep=None,
                        label='Cierre CORTO'):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
 
@@ -35,6 +35,8 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
       NEW, or partially filled). The caller must keep the position; the next
       cycle or Guardian run re-checks the real position via positionRisk.
     """
+    sleep = sleep or time.sleep
+
     def _alert(message):
         if alert is None:
             return

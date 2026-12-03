@@ -7,6 +7,7 @@ import sys, os, time, math
 sys.path.insert(0, os.path.dirname(__file__))
 import utils, config, capital_manager, decision_timeline, binance_client, residuals, pre_entry_safety_gate
 import entry_spot_recovery
+import order_idempotency
 from quantity_integrity import format_decimal_quantity, normalize_quantity_to_step
 from spot_recovery_lock import is_spot_long_recovery_pending
 
@@ -183,17 +184,24 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
     if pre_entry_gate_result and not pre_entry_gate_result.get("entry_allowed", False):
         return None, pre_entry_safety_gate.rejection_reason(pre_entry_gate_result)
 
-    # Compra MARKET (con backoff ante errores transitorios de API)
+    # Compra MARKET idempotente (audit F-03): cada intento lleva su propio
+    # newClientOrderId y, ante un resultado ambiguo (timeout, reset, 5xx), se
+    # consulta la orden por ese id antes de reenviar. Nunca se manda una segunda
+    # compra sin confirmar que la anterior no se ejecutó.
     buy = None
     last_err = None
     attempts = 0
+    outcome_unknown = False
+    entry_nonce = f'{int(time.time() * 1000)}'
     for _attempt in range(4):
         attempts = _attempt + 1
+        client_id = order_idempotency.client_order_id('bel', sym, entry_nonce, attempts)
         params = {
             'symbol':   sym,
             'side':     'BUY',
             'type':     'MARKET',
             'quantity': qty_payload,
+            'newClientOrderId': client_id,
         }
         try:
             decision_timeline.record_order_event('order_sent', sym, 'LONG', f'BUY MARKET {sym}', details=params)
@@ -204,13 +212,39 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
             if hasattr(e, 'code') or hasattr(e, 'status'):
                 utils.log_binance_http_error('spot market buy', sym, 'BUY', 'MARKET', params, e)
             last_err = e
-            if not utils.is_retryable_binance_error(e):
+            if order_idempotency.is_ambiguous_post_error(e):
+                status, found = order_idempotency.resolve_ambiguous(
+                    lambda lookup: BINANCE.spot_signed('GET', '/api/v3/order', dict(lookup, symbol=sym)),
+                    client_id,
+                )
+                if status == order_idempotency.EXECUTED:
+                    buy = found
+                    decision_timeline.record_order_event(
+                        'order_opened', sym, 'LONG', f'LONG {sym} buy confirmed by client id after ambiguous error',
+                        details={'client_order_id': client_id, 'status': found.get('status')},
+                    )
+                    break
+                if status == order_idempotency.UNKNOWN:
+                    outcome_unknown = True
+                    break
+                # ABSENT: la orden no llegó a ejecutarse; es seguro reintentar con otro id.
+            elif not utils.is_retryable_binance_error(e):
                 break
             if _attempt < 3:
                 _delay = 10 * (2 ** _attempt)  # 10s, 20s, 40s
                 import logging
                 logging.warning(f'LONG {sym}: intento {_attempt+1} fallido ({e}), reintentando en {_delay}s')
                 time.sleep(_delay)
+    if buy is None and outcome_unknown:
+        decision_timeline.record_order_event(
+            'order_outcome_unknown', sym, 'LONG',
+            f'LONG {sym} BUY outcome unknown; no retry sent', level='CRITICAL',
+            details={'client_order_id': client_id},
+        )
+        return None, (
+            f'URGENTE: resultado incierto de la compra {sym} (client id {client_id}); '
+            'no se reintentó para no duplicar. La auditoría de huérfanos protegerá el activo si se compró.'
+        )
     if buy is None:
         label = 'intento' if attempts == 1 else 'intentos'
         return None, f'Error al comprar {sym} tras {attempts} {label}: {utils.format_binance_error_for_user(last_err)}'
