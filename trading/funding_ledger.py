@@ -105,10 +105,17 @@ def sync(client, ledger_file=None, status_file=None, now=None, force=False):
             event_ms = int(event.get('time') or 0)
             event_time = datetime.fromtimestamp(event_ms / 1000, timezone.utc)
             reference = f"{REFERENCE_PREFIX}{event.get('tranId')}"
-            if event_time <= floor or reference in refs or event.get('tranId') in (None, ''):
+            if event_time < FUNDING_START or (adjusted and event_time <= adjusted):
+                continue
+            if reference in refs or event.get('tranId') in (None, ''):
+                continue
+            asset = event.get('asset') or 'USDT'
+            if asset not in ('USDT', 'USDC'):
+                logging.warning('FUNDING LEDGER skipped non-USDT asset=%s tran=%s', asset, event.get('tranId'))
+                refs.add(reference)
                 continue
             capital_ledger.register_funding_fee(
-                round(float(event.get('income') or 0.0), 8), asset=event.get('asset') or 'USDT',
+                round(float(event.get('income') or 0.0), 8), asset='USDT',
                 source='binance_funding', description=f"Funding {event.get('symbol')}",
                 reference_id=reference, metadata={'symbol': event.get('symbol'), 'tran_id': event.get('tranId')},
                 timestamp=event_time.replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
@@ -117,7 +124,11 @@ def sync(client, ledger_file=None, status_file=None, now=None, force=False):
             written += 1
         if not page or len(page) < PAGE_LIMIT:
             break
-        cursor = int(page[-1].get('time') or cursor) + 1
+        # Same-millisecond events may straddle the page; refs drops the repeats.
+        next_cursor = int(page[-1].get('time') or cursor)
+        if next_cursor <= cursor:
+            break
+        cursor = next_cursor
     status.update(last_run=now.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'),
                   last_written=written)
     _save_status(status_file, status)

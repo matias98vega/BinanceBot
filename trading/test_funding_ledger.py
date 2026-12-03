@@ -82,6 +82,18 @@ class FundingLedgerTests(unittest.TestCase):
         events = [_event(i, NOW - timedelta(hours=40) + timedelta(seconds=i), -0.001) for i in range(1100)]
         self.assertEqual(1100, self._sync(_Client(events)))
 
+    def test_same_millisecond_events_across_pages_are_all_booked(self):
+        when = NOW - timedelta(hours=8)
+        events = [_event(i, NOW - timedelta(hours=9) + timedelta(seconds=i), -0.001) for i in range(999)]
+        events += [_event(1000 + i, when, -0.002, symbol=f'S{i}USDT') for i in range(3)]
+        self.assertEqual(1002, self._sync(_Client(events)))
+
+    def test_event_at_start_midnight_is_booked_and_non_usdt_skipped(self):
+        events = [_event(1, fl.FUNDING_START, -0.02),
+                  dict(_event(2, NOW - timedelta(hours=1), -0.0001), asset='BNB')]
+        self.assertEqual(1, self._sync(_Client(events)))
+        self.assertEqual(['funding:1'], [r['reference_id'] for r in self._funding()])
+
     def test_api_error_leaves_status_untouched(self):
         class _Bad(_Client):
             def futures_signed(self, *a):
