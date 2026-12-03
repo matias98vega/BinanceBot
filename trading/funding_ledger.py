@@ -93,9 +93,13 @@ def sync(client, ledger_file=None, status_file=None, now=None, force=False):
     last_run = _parse(status.get('last_run'))
     if not force and last_run and (now - last_run).total_seconds() < RUN_INTERVAL_SECONDS:
         return 0
+    if now <= FUNDING_START:
+        return 0  # nothing to book yet; Binance rejects a start after the end
     refs, latest, adjusted = _ledger_state(ledger_file)
     floor = max(t for t in (FUNDING_START, adjusted) if t)
     start = max(floor, latest) if latest else floor
+    if start >= now:
+        return 0  # Binance rejects a start after the end
     written = 0
     cursor = _ms(start)
     for _ in range(MAX_PAGES):

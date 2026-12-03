@@ -1,3 +1,8 @@
+# 2026-12-03 — Fix: deploy rollback of 8086352
+
+- `CycleRunner.run` had local `import logging` statements that made `logging` local to the whole function; the `except` around the new funding sync raised `UnboundLocalError` and the canary rolled back. Local imports removed; an AST test prevents them.
+- `funding_ledger.sync` no longer queries Binance before `FUNDING_START` (Binance rejected a start after the end).
+
 # 2026-12-03 — Futures funding in the capital ledger
 
 - Audit F-33: `trading/funding_ledger.py` reads `/fapi/v1/income` (`FUNDING_FEE`, signed GET) once an hour and books each event once as `funding_fee` (`funding:<tranId>`, event time as timestamp).
