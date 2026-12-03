@@ -89,10 +89,11 @@ class DailyLossLimitTests(unittest.TestCase):
 
 
 class RehabilitationTests(_TempBlacklist):
-    def _write(self, reason):
+    def _write(self, *reasons):
         added = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(time.time() - 72 * 3600))
+        log = [{'symbol': 'AAAUSDT', 'reason': reason, 'added': added} for reason in reasons]
         with open(self.blacklist_file, 'w', encoding='utf-8') as handle:
-            json.dump({'symbols': ['AAAUSDT'], 'log': [{'symbol': 'AAAUSDT', 'reason': reason, 'added': added}]}, handle)
+            json.dump({'symbols': ['AAAUSDT'], 'log': log}, handle)
 
     def _review(self, sl_history):
         calm = [[0, 0, '100.1', '99.9', '100', 0]] * 48
@@ -108,6 +109,23 @@ class RehabilitationTests(_TempBlacklist):
     def test_sl_blacklist_stays_without_history(self):
         self._write(risk_bookkeeping.SL_BLACKLIST_REASON)
         self.assertEqual(self._review(None), [])
+
+    def test_volatility_entry_stays_while_sls_are_recent(self):
+        # Listed for volatility first: _persist_blacklist added no SL entry.
+        self._write('volatilidad extrema 5.0%/h')
+        now = time.time()
+        self.assertEqual(self._review({'AAAUSDT': [now - 3600, now - 7200, now - 9000]}), [])
+
+    def test_volatility_entry_without_sls_is_rehabilitated(self):
+        self._write('volatilidad extrema 5.0%/h')
+        self.assertEqual(self._review(None), ['AAAUSDT'])
+
+    def test_duplicate_log_entries_rehabilitate_once(self):
+        self._write('volatilidad extrema 5.0%/h', 'rango 48h 61%')
+        import utils
+        with patch.object(utils, 'send_alert') as alert:
+            self.assertEqual(self._review({}), ['AAAUSDT'])
+        self.assertEqual(alert.call_count, 1)
 
     def test_sl_blacklist_is_rehabilitated_once_sls_age_out(self):
         self._write(risk_bookkeeping.SL_BLACKLIST_REASON)
@@ -151,8 +169,17 @@ class GuardianBookkeepingTests(_TempBlacklist):
         state['positions'][0]['sl_order_id'] = ''
         state['daily_start_capital'] = 50.0
         state['daily_pnl_usdt'] = -2.0
+        state['pnl_date'] = time.strftime('%Y-%m-%d', time.gmtime())
         saved = self._run(state)
         self.assertEqual(saved['status'], 'paused')
+
+    def test_guardian_skips_the_limit_on_a_stale_day(self):
+        # The cycle resets daily counters; yesterday's PnL must not pause today.
+        state = _short_state()
+        state['positions'][0]['sl_order_id'] = ''
+        state.update(daily_start_capital=50.0, daily_pnl_usdt=-2.0, pnl_date='2000-01-01')
+        saved = self._run(state)
+        self.assertNotEqual(saved.get('status'), 'paused')
 
 
 if __name__ == '__main__':

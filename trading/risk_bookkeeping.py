@@ -88,7 +88,7 @@ def apply_daily_loss_limit(state, daily_start_capital, out_fn=None):
 def sl_history_blocks_rehabilitation(sl_history, symbol, now=None):
     """An SL-blacklisted symbol stays out while it has >=2 SLs in 5 days."""
     if not isinstance(sl_history, dict):
-        return True  # unknown history: keep it blacklisted
+        return True  # unknown history: keep it blacklisted (callers decide for non-SL entries)
     now = now if now is not None else time.time()
     cutoff = now - SL_HISTORY_WINDOW_SECONDS
     return len([ts for ts in sl_history.get(symbol, []) if ts > cutoff]) >= 2

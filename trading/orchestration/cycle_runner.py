@@ -299,12 +299,9 @@ class CycleRunner:
             utils.save_state(state)
 
         # ── Máximo de posiciones abiertas simultáneas ──────────────────────────────
-        MAX_OPEN_POSITIONS = config.MAX_OPEN_POSITIONS  # con capital ~$50, no diversificar en exceso
+        # Máximo total de posiciones (config.MAX_OPEN_POSITIONS): se aplica más
+        # abajo, con el conteo posterior a los cierres del ciclo (audit S-04).
         active_positions = state.get('positions', [])
-        if len(active_positions) >= MAX_OPEN_POSITIONS:
-            self.out(f'⏸️ Máximo de posiciones abiertas ({MAX_OPEN_POSITIONS}). Esperando cierres.')
-            # No retornar — igual gestionar posiciones existentes; las entradas se
-            # bloquean más abajo, con el conteo posterior a los cierres (audit S-04).
 
         # ── Contexto de mercado (una sola vez) ───────────────────────────────────
         btc_ctx = market.get_btc_context()

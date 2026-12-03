@@ -286,7 +286,9 @@ def _run():
                 pass
 
         state['positions'] = positions_new
-        risk_bookkeeping.apply_daily_loss_limit(state, state.get('daily_start_capital'), print)
+        # The cycle resets daily counters; a stale day must not trip today's limit.
+        if state.get('pnl_date') == time.strftime('%Y-%m-%d', time.gmtime()):
+            risk_bookkeeping.apply_daily_loss_limit(state, state.get('daily_start_capital'), print)
         utils.save_state(state)
     else:
         # Sin SL tocados — solo alertar si hay critical_alerts (SL muy cerca)

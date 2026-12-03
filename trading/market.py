@@ -921,11 +921,14 @@ def review_dynamic_blacklist(sl_history=None):
         if hours_in_bl < MIN_HOURS_BLACKLISTED:
             continue
 
-        # Criterion 4 (audit F-10): an entry from recurring SLs stays while the
-        # symbol still has >=2 SLs in 5 days; unknown history keeps it.
+        # Criterion 4 (audit F-10): a symbol with >=2 SLs in 5 days stays,
+        # whatever reason its log entry gives (it may have been listed for
+        # volatility first); an SL entry with unknown history also stays.
         import risk_bookkeeping
-        if (reason == risk_bookkeeping.SL_BLACKLIST_REASON
-                and risk_bookkeeping.sl_history_blocks_rehabilitation(sl_history, sym)):
+        if sym in rehabilitated:
+            continue
+        recent_sls = isinstance(sl_history, dict) and risk_bookkeeping.sl_history_blocks_rehabilitation(sl_history, sym)
+        if recent_sls or (reason == risk_bookkeeping.SL_BLACKLIST_REASON and not isinstance(sl_history, dict)):
             continue
 
         # Medir volatilidad actual
