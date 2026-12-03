@@ -288,7 +288,7 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
         try:
             # SL debe estar bajo el precio, TP sobre el precio
             oco_params = _build_oco_params(sym, qty_for_oco, real_tp, real_sl, tick)
-            oco = BINANCE.spot_signed('POST', '/api/v3/order/oco', oco_params)
+            oco = order_idempotency.place_protective_oco(BINANCE, oco_params, tag='l')
             decision_timeline.record_protection_event('oco_created', sym, 'LONG', f'OCO protection OK for {sym}', details=oco_params)
             oco_id   = str(oco.get('orderListId', ''))
             oco_oids = [str(o['orderId']) for o in oco.get('orders', [])]
@@ -307,7 +307,7 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
                         qty_for_oco = qty_retry
                         try:
                             oco_params = _build_oco_params(sym, qty_for_oco, real_tp, real_sl, tick)
-                            oco = BINANCE.spot_signed('POST', '/api/v3/order/oco', oco_params)
+                            oco = order_idempotency.place_protective_oco(BINANCE, oco_params, tag='l')
                             decision_timeline.record_protection_event('oco_retry_created', sym, 'LONG', f'OCO retry protection OK for {sym}', details=oco_params)
                             oco_id = str(oco.get('orderListId', ''))
                             oco_oids = [str(o['orderId']) for o in oco.get('orders', [])]
@@ -323,6 +323,24 @@ def open_long(candidate, state, max_longs=None, pre_entry_gate_result=None):
                                     if retry_details.get('code') is not None or retry_details.get('msg') else str(retry_error)
                                 )
             time.sleep(2 ** attempt)
+
+    # F-23: a create whose response and lookup both failed may still exist;
+    # adopt an open OCO this bot created for the symbol before any emergency.
+    if not oco_id:
+        try:
+            for group in BINANCE.spot_signed('GET', '/api/v3/openOrderList', {}) or []:
+                if (str(group.get('symbol') or '').upper() == sym.upper()
+                        and group.get('listOrderStatus') == 'EXECUTING'
+                        and str(group.get('listClientOrderId') or '').startswith('pol_')):
+                    oco_id = str(group.get('orderListId', ''))
+                    oco_oids = [str(o['orderId']) for o in group.get('orders', [])]
+                    decision_timeline.record_protection_event(
+                        'oco_adopted', sym, 'LONG', f'OCO {oco_id} de {sym} encontrada tras error ({oco_err})',
+                        level='WARNING', details={'oco_order_list_id': oco_id},
+                    )
+                    break
+        except Exception:
+            pass
 
     # Si OCO falló, vender en mercado (emergencia)
     if not oco_id:
@@ -472,7 +490,7 @@ def manage_long(pos, state):
             new_tp = utils.round_tick(pos['tp'], tick)
             try:
                 new_sl_limit = utils.round_tick(new_sl * 0.999, tick)
-                oco = BINANCE.spot_signed('POST', '/api/v3/order/oco', {
+                oco = order_idempotency.place_protective_oco(BINANCE, {
                     'symbol':               sym,
                     'side':                 'SELL',
                     'quantity':             format_decimal_quantity(qty),
@@ -480,7 +498,7 @@ def manage_long(pos, state):
                     'stopPrice':            str(new_sl),
                     'stopLimitPrice':       str(new_sl_limit),
                     'stopLimitTimeInForce': 'GTC',
-                })
+                }, tag='t')
                 pos['oco_order_list_id'] = str(oco.get('orderListId', ''))
                 pos['oco_order_ids']     = [str(o['orderId']) for o in oco.get('orders', [])]
                 pos['sl']        = new_sl
@@ -757,7 +775,7 @@ def _recolocar_oco(pos, state, reason=None):
             pos['quantity'] = qty
             pos['recovery_pending'] = True
             return 'hold', price_now, 0
-        oco = BINANCE.spot_signed('POST', '/api/v3/order/oco', oco_params)
+        oco = order_idempotency.place_protective_oco(BINANCE, oco_params, tag='l')
         pos['oco_order_list_id'] = str(oco.get('orderListId', ''))
         pos['oco_order_ids']     = [str(o['orderId']) for o in oco.get('orders', [])]
         pos['quantity']          = qty

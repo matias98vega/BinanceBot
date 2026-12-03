@@ -72,6 +72,8 @@ def _run():
                     continue  # OCO activo, Binance lo maneja solo
 
                 price = BINANCE.get_spot_price(sym)
+                if price > sl:
+                    _rearm(_alert_key('guardian_sl', pos))  # episode over: next breach alerts again
                 if price <= sl:
                     partial_info = ''
                     if pos.get('partial_taken'):
@@ -81,9 +83,12 @@ def _run():
                     msg = f'🛡️ GUARDIAN SL LONG {sym}: precio {price:.4f} <= SL {sl:.4f} → cerrando{partial_info}'
                     print(msg)
                     critical_alerts.append(msg)
-                    utils.send_alert(msg)
-                    close_status, closed_qty = _close_spot_market(sym, qty, price)
+                    # One alert per position episode, not one per minute (audit F-21).
+                    alert_key = _alert_key('guardian_sl', pos)
+                    utils.send_alert(msg, event_key=alert_key)
+                    close_status, closed_qty = _close_spot_market(sym, qty, price, event_key=alert_key + ':failed')
                     if close_status in {'closed', 'already_closed'}:
+                        _rearm(alert_key)
                         decision_timeline.record_guardian_event(
                             'guardian_close',
                             sym,
@@ -109,12 +114,15 @@ def _run():
                             utils.send_alert(
                                 f'\U0001f6a8 GUARDIAN: no se pudo cerrar LONG {sym} bajo SL '
                                 f'({close_status}). La posición sigue abierta; se reintenta '
-                                f'en el próximo ciclo del Guardian.'
+                                f'en el próximo ciclo del Guardian.',
+                                event_key=alert_key + ':failed',
                             )
 
             elif direction == 'short':
                 price = BINANCE.get_fut_price(sym)
                 dist_pct = (sl - price) / price * 100
+                if price < sl:
+                    _rearm(_alert_key('guardian_sl', pos))  # episode over: next breach alerts again
 
                 if price >= sl:
                     # Si hay SL nativo registrado, es posible que ya se ejecutó en el exchange.
@@ -122,14 +130,9 @@ def _run():
                     # Guardian como fallback: solo actuar si no hay SL nativo O si la posición sigue abierta.
                     sl_order_id = pos.get('sl_order_id', '')
                     pos_still_open = True
-                    if sl_order_id:
-                        try:
-                            positions_check = BINANCE.fut_signed('GET', '/fapi/v2/positionRisk', {'symbol': sym})
-                            pos_amt = next((abs(float(p['positionAmt'])) for p in positions_check
-                                            if float(p.get('positionAmt', 0)) < 0), 0.0)
-                            pos_still_open = pos_amt > 0
-                        except Exception:
-                            pass
+                    real_amount = futures_close.short_amount(BINANCE, sym)
+                    if sl_order_id and real_amount is not None:
+                        pos_still_open = real_amount > 0
 
                     if pos_still_open:
                         partial_info = ''
@@ -140,8 +143,14 @@ def _run():
                         msg = f'\U0001f6e1\ufe0f GUARDIAN SL SHORT {sym}: precio {price:.4f} >= SL {sl:.4f} \u2192 cerrando{partial_info}'
                         print(msg)
                         critical_alerts.append(msg)
-                        utils.send_alert(msg)
-                        close_status, pnl = _close_fut_market(sym, qty, entry, price)
+                        alert_key = _alert_key('guardian_sl', pos)
+                        utils.send_alert(msg, event_key=alert_key)
+                        # Close what is really open when smaller than local (F-22).
+                        close_qty = qty
+                        if real_amount is not None and 0 < real_amount < float(qty) * (1 - 1e-9):
+                            close_qty = real_amount
+                        close_status, pnl = _close_fut_market(sym, close_qty, entry, price,
+                                                              event_key=alert_key + ':failed')
                         if close_status != 'closed':
                             # The close was not confirmed: keep the position managed and
                             # keep its exchange TP/SL. The next Guardian run re-checks it.
@@ -158,13 +167,14 @@ def _run():
                                 related_trade_id=pos.get('id'),
                             )
                             continue
+                        _rearm(alert_key)
                         decision_timeline.record_guardian_event(
                             'guardian_close',
                             sym,
                             'SHORT',
                             f'Guardian SHORT close executed for {sym}',
                             level='WARNING',
-                            details={'price': price, 'sl': sl, 'quantity': qty},
+                            details={'price': price, 'sl': sl, 'quantity': close_qty},
                             related_trade_id=pos.get('id'),
                         )
                         # Cancelar TP y SL nativo si existen
@@ -190,14 +200,20 @@ def _run():
                         print(msg)
                         critical_alerts.append(msg)
                         utils.send_alert(msg)
-                        pnl = (entry - price) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+                        # Book the native stop's real fill when available (audit F-15).
+                        fill = futures_close.stop_order_fill(BINANCE, sym, sl_order_id)
+                        if fill:
+                            price, filled_qty = fill
+                            pnl = futures_close.short_pnl(entry, price, filled_qty)
+                        else:
+                            pnl = (entry - price) * qty * (1 - config.FUTURES_FEE_RATE * 2)
                         decision_timeline.record_guardian_event(
                             'guardian_state_cleanup',
                             sym,
                             'SHORT',
                             f'Guardian cleanup for native SL {sym}',
                             level='WARNING',
-                            details={'price': price, 'sl': sl},
+                            details={'price': price, 'sl': sl, 'fill_source': 'order' if fill else 'mark_price'},
                             related_trade_id=pos.get('id'),
                         )
                         # Cancelar TP
@@ -271,6 +287,15 @@ def _run():
         # Si hay critical_alerts, ya se imprimieron arriba y el agente los entrega
 
 
+def _alert_key(kind, pos):
+    return f'{kind}:{pos.get("id") or pos.get("symbol")}'
+
+
+def _rearm(alert_key):
+    for key in (alert_key, alert_key + ':failed'):
+        utils.rearm_telegram_alert_event(key)
+
+
 def _asset_from_symbol(symbol):
     return str(symbol).replace('USDT', '')
 
@@ -292,7 +317,7 @@ def _sellable_spot_qty(symbol, qty, price_now):
         return 0.0, None
 
 
-def _close_spot_market(symbol, qty, price_now):
+def _close_spot_market(symbol, qty, price_now, event_key=None):
     qty_sell, free_balance = _sellable_spot_qty(symbol, qty, price_now)
     if free_balance is None:
         decision_timeline.record_guardian_event(
@@ -371,12 +396,13 @@ def _close_spot_market(symbol, qty, price_now):
             utils.send_alert(
                 f'🚨 Guardian no pudo cerrar LARGO {symbol}: {reason}. '
                 f'Balance real disponible={"desconocido" if free_retry is None else f"{free_retry:.8f}"}. '
-                'Intervencion manual urgente.'
+                'Intervencion manual urgente.',
+                event_key=event_key,
             )
         return 'failed', 0.0
 
 
-def _close_fut_market(symbol, qty, entry, price_now):
+def _close_fut_market(symbol, qty, entry, price_now, event_key=None):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
 
     Delegates to futures_close.close_short_market: 'closed' only when the order
@@ -385,7 +411,8 @@ def _close_fut_market(symbol, qty, entry, price_now):
     """
     status, pnl = futures_close.close_short_market(
         BINANCE, symbol, qty, entry, price_now,
-        alert=utils.send_alert, sleep=time.sleep, label='Guardian: cierre CORTO',
+        alert=lambda message: utils.send_alert(message, event_key=event_key),
+        sleep=time.sleep, label='Guardian: cierre CORTO',
     )
     if status == futures_close.FAILED:
         return status, pnl

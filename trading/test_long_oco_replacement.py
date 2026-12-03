@@ -116,11 +116,14 @@ class LongOcoReplacementTests(unittest.TestCase):
             return real(method, path, params)
 
         with patch.object(client, 'spot_signed', side_effect=lossy):
-            _, alert, event = self._manage(client, pos)
+            action, alert, event = self._manage(client, pos)
         live = _live_lists(client)
         self.assertEqual(len(live), 1)
         self.assertEqual(pos['oco_order_list_id'], str(live[0]))
-        self.assertIn('oco_adopted', [c.args[0] for c in event.call_args_list])
+        # F-23: found by its listClientOrderId, so the trailing update succeeds.
+        self.assertEqual(action, 'updated')
+        self.assertGreater(pos['sl'], 90.0, 'trailing SL was raised')
+        self.assertFalse(any('fallo la nueva OCO' in str(c.args[0]) for c in alert.call_args_list))
         client.state.set_price(SYMBOL, '100.5')
         action, _, _ = self._manage(client, pos)
         self.assertEqual(action, 'hold', 'adopted OCO keeps the position open')
