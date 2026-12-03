@@ -1,3 +1,9 @@
+# 2026-12-03 — Futures funding in the capital ledger
+
+- Audit F-33: `trading/funding_ledger.py` reads `/fapi/v1/income` (`FUNDING_FEE`, signed GET) once an hour and books each event once as `funding_fee` (`funding:<tranId>`, event time as timestamp).
+- Only events from 2026-12-04 on, and after the historical PnL adjustment once it exists (that adjustment already absorbs earlier funding).
+- The trading state, trades.jsonl and the daily-loss PnL are untouched; no new `bot_version`.
+
 # 2026-12-03 — Exchange fee reconciliation
 
 - Audits F-33/F-34: `trading/fee_reconciliation.py` reads the fills of each closed trade from Binance (signed GETs only; up to 3 trades per cycle, at least 10 minutes after the close) and computes the PnL with the real commissions. It appends one line per trade to `data/history/fee_reconciliation.jsonl` and books exchange minus estimated once in the capital ledger (`fee-reconcile:<id>`).

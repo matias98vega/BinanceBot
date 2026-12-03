@@ -13,6 +13,7 @@ import futures_reconciliation
 import futures_residuals
 import feature_registry
 import fee_reconciliation
+import funding_ledger
 import logging
 import entry_spot_recovery
 import longs
@@ -894,6 +895,11 @@ class CycleRunner:
                     self.out(f"🧾 Conciliado {rec['trade_id']}: {rec['status']} {detail}")
             except Exception as e:
                 logging.warning('fee reconciliation skipped: %s', type(e).__name__)
+            # Funding de Futures al ledger de capital (una vez por hora, solo lectura en Binance).
+            try:
+                funding_ledger.sync(self.binance)
+            except Exception as e:
+                logging.warning('funding ledger skipped: %s', type(e).__name__)
 
 
         # ── Helpers internos ──────────────────────────────────────────────────────────

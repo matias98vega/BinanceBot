@@ -1022,6 +1022,16 @@ calculada coincide con X (tolerancia 0,50) y el ajuste no existe. No reescribe
 ni borra líneas del ledger. Lo ejecuta el operador en el VPS, idealmente
 después de la primera limpieza de polvo. Versión `v1.17-dust-cleaning`.
 
+**Funding de Futures.** `trading/funding_ledger.py` corre una vez por hora al
+final del ciclo (fuera de `DRY_RUN`). Lee `/fapi/v1/income` con
+`incomeType=FUNDING_FEE` (GET firmado) y registra cada evento una sola vez como
+`funding_fee`, con `reference_id = funding:<tranId>` y la hora del evento.
+Registra solo eventos desde el 2026-12-04 y, si ya existe el ajuste histórico,
+solo los posteriores a él, porque ese ajuste ya absorbe el funding anterior.
+No toca el estado, `trades.jsonl` ni el PnL diario; sin nueva `bot_version`.
+Con esto, el ledger recibe PnL neto estimado, la corrección con las comisiones
+reales (F-34) y el funding.
+
 ---
 
 ## F-34 — El PnL registrado por trade es bruto y no coincide con el exchange
@@ -1223,3 +1233,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-33 (ajuste histórico), F-35 (parcial) | PR (v1.17) | Limpieza semanal de polvo activada; script de un solo uso para registrar el resultado histórico en el ledger (aprobado por el operador) |
 | 2026-12-03 | F-35 | PR | La página Capital de Telegram muestra el valor de las monedas Spot fuera de posiciones y el total con ellas |
 | 2026-12-03 | F-33, F-34 (comisiones reales) | PR | Conciliación de cada trade cerrado con sus ejecuciones en Binance; la diferencia con el estimado se registra en el ledger |
+| 2026-12-03 | F-33 (funding) | PR | El funding de Futures se registra en el ledger de capital una vez por hora |
