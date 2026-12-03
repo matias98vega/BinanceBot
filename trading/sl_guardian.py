@@ -45,6 +45,7 @@ def _run():
         return
 
     triggered = []
+    state_dirty = False  # unconfirmed close ids to persist (audit F-28)
     critical_alerts = []   # alertas que sí se notifican al usuario
 
     for pos in positions:
@@ -106,11 +107,11 @@ def _run():
                             sym,
                             'LONG',
                             f'Guardian LONG close skipped for {sym}: {close_status}',
-                            level='CRITICAL' if close_status in ('failed', 'balance_unknown') else 'WARNING',
+                            level='CRITICAL' if close_status in ('failed', 'balance_unknown', 'locked') else 'WARNING',
                             details={'price': price, 'sl': sl, 'status': close_status},
                             related_trade_id=pos.get('id'),
                         )
-                        if close_status in ('failed', 'balance_unknown'):
+                        if close_status in ('failed', 'balance_unknown', 'locked'):
                             utils.send_alert(
                                 f'\U0001f6a8 GUARDIAN: no se pudo cerrar LONG {sym} bajo SL '
                                 f'({close_status}). La posición sigue abierta; se reintenta '
@@ -154,7 +155,7 @@ def _run():
                         if real_amount is not None and 0 < real_amount < float(qty) * (1 - 1e-9):
                             close_qty = real_amount
                         close_status, pnl = _close_fut_market(sym, close_qty, entry, price,
-                                                              event_key=alert_key + ':failed')
+                                                              event_key=alert_key + ':failed', pos=pos)
                         if close_status != 'closed':
                             # The close was not confirmed: keep the position managed and
                             # keep its exchange TP/SL. The next Guardian run re-checks it.
@@ -171,6 +172,8 @@ def _run():
                                          'local_quantity': qty, 'status': close_status},
                                 related_trade_id=pos.get('id'),
                             )
+                            if pos.get(futures_close.UNCONFIRMED_CLOSES_KEY):
+                                state_dirty = True  # keep the order id for F-28
                             continue
                         _rearm(alert_key)
                         decision_timeline.record_guardian_event(
@@ -205,13 +208,18 @@ def _run():
                         print(msg)
                         critical_alerts.append(msg)
                         utils.send_alert(msg)
+                        # Earlier unconfirmed closes keep their own fills (audit F-28).
+                        earlier_pnl, settled = _book_earlier_closes(sym, pos, 0.0)
+                        earlier_qty = float((settled or {}).get('earlier_executed_qty') or 0.0)
                         # Book the native stop's real fill when available (audit F-15).
                         fill = futures_close.stop_order_fill(BINANCE, sym, sl_order_id)
                         if fill:
                             price, filled_qty = fill
                             pnl = futures_close.short_pnl(entry, price, filled_qty)
                         else:
-                            pnl = (entry - price) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+                            remaining = max(float(qty or 0) - earlier_qty, 0.0)
+                            pnl = (entry - price) * remaining * (1 - config.FUTURES_FEE_RATE * 2)
+                        pnl += earlier_pnl
                         decision_timeline.record_guardian_event(
                             'guardian_state_cleanup',
                             sym,
@@ -291,6 +299,8 @@ def _run():
             risk_bookkeeping.apply_daily_loss_limit(state, state.get('daily_start_capital'), print)
         utils.save_state(state)
     else:
+        if state_dirty:
+            utils.save_state(state)
         # Sin SL tocados — solo alertar si hay critical_alerts (SL muy cerca)
         if not critical_alerts:
             print('HEARTBEAT_OK')
@@ -327,6 +337,66 @@ def _sellable_spot_qty(symbol, qty, price_now):
         return 0.0, None
 
 
+def _locked_spot_qty(symbol):
+    """Locked base balance, or None when it cannot be read."""
+    try:
+        asset = _asset_from_symbol(symbol)
+        for row in BINANCE.get_spot_account().get('balances', []):
+            if row.get('asset') == asset:
+                return float(row.get('locked') or 0)
+        return 0.0
+    except Exception:
+        return None
+
+
+def _lock_is_dust(symbol, locked, price):
+    """True when the locked amount could not back any order (below minQty/minNotional)."""
+    try:
+        filters = BINANCE.get_spot_filters(symbol)
+        min_qty = float(filters.get('min_qty', 0.001))
+        min_notional = float(filters.get('min_notional', 5.0))
+    except Exception:
+        return False
+    if locked < min_qty:
+        return True
+    try:
+        return float(price) > 0 and locked * float(price) < min_notional
+    except (TypeError, ValueError):
+        return False
+
+
+def _no_free_balance_status(symbol, details, price=None):
+    """'already_closed' only when nothing meaningful is locked either (audit F-29).
+
+    Coins locked by an order the state no longer tracks (for example an OCO
+    whose create response and lookups were lost) are not a closed position.
+    Dust below the exchange minimums cannot back such an order and is ignored;
+    an unreadable balance is 'balance_unknown', never 'already_closed'.
+    """
+    locked = _locked_spot_qty(symbol)
+    if locked is None:
+        decision_timeline.record_guardian_event(
+            'guardian_spot_balance_unknown',
+            symbol,
+            'LONG',
+            f'Guardian spot sell: no free balance and the locked {symbol} balance could not be read',
+            level='CRITICAL',
+            details={**details, 'locked_balance': None},
+        )
+        return 'balance_unknown'
+    if locked > 0 and not _lock_is_dust(symbol, locked, price):
+        decision_timeline.record_guardian_event(
+            'guardian_spot_balance_locked',
+            symbol,
+            'LONG',
+            f'Guardian spot sell: no free balance but {symbol} is locked by an open order',
+            level='CRITICAL',
+            details={**details, 'locked_balance': locked},
+        )
+        return 'locked'
+    return 'already_closed'
+
+
 def _close_spot_market(symbol, qty, price_now, event_key=None):
     qty_sell, free_balance = _sellable_spot_qty(symbol, qty, price_now)
     if free_balance is None:
@@ -348,7 +418,9 @@ def _close_spot_market(symbol, qty, price_now, event_key=None):
             level='WARNING',
             details={'requested_qty': qty, 'free_balance': free_balance, 'price': price_now},
         )
-        return ('already_closed' if free_balance <= 0 else 'not_sellable'), 0.0
+        if free_balance <= 0:
+            return _no_free_balance_status(symbol, {'requested_qty': qty, 'price': price_now}, price_now), 0.0
+        return 'not_sellable', 0.0
     params = {
         'symbol': symbol, 'side': 'SELL', 'type': 'MARKET',
         'quantity': format_decimal_quantity(qty_sell),
@@ -384,6 +456,9 @@ def _close_spot_market(symbol, qty, price_now, event_key=None):
             details = utils.log_binance_http_error('guardian spot market sell', symbol, 'SELL', 'MARKET', params, e)
         _, free_retry = _sellable_spot_qty(symbol, qty, price_now)
         if details.get('code') == -2010 and free_retry is not None and free_retry <= 0:
+            status = _no_free_balance_status(symbol, {'error': details}, price_now)
+            if status != 'already_closed':
+                return status, 0.0
             decision_timeline.record_guardian_event(
                 'guardian_spot_already_closed',
                 symbol,
@@ -412,7 +487,23 @@ def _close_spot_market(symbol, qty, price_now, event_key=None):
         return 'failed', 0.0
 
 
-def _close_fut_market(symbol, qty, entry, price_now, event_key=None):
+def _book_earlier_closes(symbol, pos, pnl):
+    """Add what earlier unconfirmed closes executed to ``pnl`` (audit F-28)."""
+    pnl, settled = futures_close.settle_earlier_closes(BINANCE, pos, pnl)
+    if settled:
+        try:
+            decision_timeline.record_guardian_event(
+                'guardian_earlier_close_booked', symbol, 'SHORT',
+                f'Guardian: PnL de cierres previos sin confirmar sumado ({symbol})',
+                level='WARNING' if settled['unresolved_order_ids'] else 'INFO',
+                details=settled, related_trade_id=pos.get('id'),
+            )
+        except Exception:
+            pass
+    return pnl, settled
+
+
+def _close_fut_market(symbol, qty, entry, price_now, event_key=None, pos=None):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
 
     Delegates to futures_close.close_short_market: 'closed' only when the order
@@ -424,7 +515,11 @@ def _close_fut_market(symbol, qty, entry, price_now, event_key=None):
         alert=lambda message, kind='': utils.send_alert(
             message, event_key=f'{event_key}:unconfirmed' if event_key and kind == 'unconfirmed' else event_key),
         sleep=time.sleep, label='Guardian: cierre CORTO',
+        on_unconfirmed=(lambda order_id: futures_close.remember_unconfirmed_close(pos, order_id))
+        if pos is not None else None,
     )
+    if status == futures_close.CLOSED and pos is not None:
+        pnl, _ = _book_earlier_closes(symbol, pos, pnl)
     if status == futures_close.FAILED:
         return status, pnl
     try:

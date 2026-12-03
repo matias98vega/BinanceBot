@@ -81,6 +81,20 @@ el trading.
 
 No envía órdenes, no modifica el estado del bot y no tiene modo forzado.
 
+## Política: deploy solo con exposición cero
+
+Desde 2026-12-03 esta es la única vía de deploy (audit F-12). El chequeo de
+compatibilidad con posiciones abiertas de `ops/deploy_spot_safety.py`
+(`check_spot_runtime_compatibility`) quedó atado a la transición v1.5→v1.7 y a
+hashes fijos; no se mantiene para versiones nuevas. Por eso:
+
+- El automatizador solo despliega con cero posiciones y vacía el bot antes
+  (aviso de drenaje, ver arriba).
+- No se despliega a mano con posiciones abiertas. Si una urgencia lo exige,
+  el operador cierra o espera el cierre de las posiciones primero.
+- Una nueva `bot_version` no necesita actualizar hashes ni listas de
+  compatibilidad en `deploy_spot_safety.py`.
+
 ## Instalación (una vez, con sudo)
 
 ```bash

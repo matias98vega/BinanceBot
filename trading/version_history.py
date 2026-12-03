@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.12-approved-risk-guards'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.13-execution-follow-ups'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -363,13 +363,16 @@ VERSION_HISTORY = [
         'version': 'v1.12-approved-risk-guards',
         'label': 'Approved risk guards',
         'started_at': '2026-12-03T17:07:48Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T17:28:39Z',
         'capabilities': [
             'The 3-SL-in-5-days blacklist is persisted and kept while the symbol has 2+ SLs in 5 days',
             'Guardian SL closes apply the same risk rules as the cycle',
             'At most MAX_OPEN_POSITIONS=3 open positions in total; further entries are skipped',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'A SHORT retried at its real size did not book what the earlier unconfirmed close executed (audit F-28); also present in earlier versions',
+            'The Guardian could drop a LONG whose coins were locked by an untracked OCO (audit F-29); also present in earlier versions',
+        ],
         'limitations': [
             'Applies to future cycles; historical trades are immutable and keep their opening version',
             'Entry frequency can drop versus v1.11 because of the total position limit and persisted blacklist; compare versions separately',
@@ -378,6 +381,29 @@ VERSION_HISTORY = [
             'SL blacklist persists across runs (audit F-10)',
             'Guardian SL bookkeeping matches the cycle (audit F-14)',
             'Total open position limit enforced (audit S-04)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.13-execution-follow-ups',
+        'label': 'Execution follow-ups',
+        'started_at': '2026-12-03T17:28:39Z',
+        'ended_at': None,
+        'capabilities': [
+            'Earlier unconfirmed SHORT closes are booked into the trade PnL',
+            'Protective OCO lookups fall back to the open order lists',
+            'The Guardian keeps a LONG whose balance is locked instead of treating it as closed',
+            'Repeated alerts of an active episode skip the openclaw channel',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version',
+            'Does not change strategy, scoring, sizing or TP/SL levels',
+        ],
+        'fixes': [
+            'Missing PnL of earlier partial SHORT closes (audit F-28)',
+            'Unknown OCO outcome and locked-balance cleanup (audit F-29)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',

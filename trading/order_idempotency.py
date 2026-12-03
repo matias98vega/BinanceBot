@@ -193,6 +193,24 @@ def find_order_list(client, list_client_id, *, ambiguous=True, sleep=None, delay
     return None
 
 
+def _find_open_list(client, list_client_id):
+    """(list, readable): the EXECUTING list with this listClientOrderId.
+
+    ``readable`` is False when openOrderList could not be read, so a read
+    error is never mistaken for a confirmed absence.
+    """
+    try:
+        groups = client.spot_signed('GET', '/api/v3/openOrderList', {})
+    except Exception:
+        return None, False
+    if not isinstance(groups, list):
+        return None, False
+    for group in groups:
+        if isinstance(group, dict) and str(group.get('listClientOrderId') or '') == list_client_id:
+            return dict(group), True
+    return None, True
+
+
 def _duplicate_rejection(error):
     """A 4xx saying the client id was already used: an HTTP-level resend of a
     POST that succeeded, so the list exists even if not yet visible."""
@@ -219,6 +237,7 @@ def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_o
     except Exception as error:
         if not hasattr(client, 'spot_signed'):
             raise
+        outcome_unknown = False
         try:
             found = find_order_list(
                 client, payload['listClientOrderId'],
@@ -226,14 +245,18 @@ def place_protective_oco(client, params, *, tag='x', sleep=None, prefer_create_o
                 sleep=sleep,
             )
         except Exception:
-            found = None
+            # The direct lookup failed: try the open lists before giving up (F-29).
+            found, readable = _find_open_list(client, payload['listClientOrderId'])
+            outcome_unknown = not readable
         if found:
             found.setdefault('listClientOrderId', payload['listClientOrderId'])
             found['recovered_after_error'] = str(error)[:200]
             return found
         try:
-            # Lets callers recognise a list they sent if it shows up later.
+            # Lets callers recognise a list they sent if it shows up later;
+            # outcome_unknown means no lookup could rule out that it exists.
             error.protective_list_client_id = payload['listClientOrderId']
+            error.protective_outcome_unknown = outcome_unknown
         except Exception:
             pass
         raise

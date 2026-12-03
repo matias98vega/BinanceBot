@@ -77,8 +77,66 @@ def stop_order_fill(client, symbol, order_id):
     return fill, executed
 
 
+def order_fill(client, symbol, order_id):
+    """(avg_price, executed_qty) of any order, (0.0, 0.0) without execution,
+    or None when it cannot be read."""
+    try:
+        details = client.fut_signed('GET', '/fapi/v1/order', {'symbol': symbol, 'orderId': int(order_id)})
+        executed = float(details.get('executedQty') or 0)
+        fill = float(details.get('avgPrice') or 0)
+    except Exception:
+        return None
+    if executed <= 0:
+        return 0.0, 0.0
+    if fill <= 0:
+        return None
+    return fill, executed
+
+
+def earlier_closes_pnl(client, symbol, entry, order_ids):
+    """PnL executed by earlier unconfirmed closes (audit F-28).
+
+    Returns (pnl, executed_qty, unresolved_ids).
+    """
+    pnl, executed_total, unresolved = 0.0, 0.0, []
+    for order_id in order_ids or []:
+        fill = order_fill(client, symbol, order_id)
+        if fill is None:
+            unresolved.append(order_id)
+            continue
+        price, executed = fill
+        if executed > 0:
+            pnl += short_pnl(entry, price, executed)
+            executed_total += executed
+    return pnl, executed_total, unresolved
+
+
+UNCONFIRMED_CLOSES_KEY = 'unconfirmed_close_order_ids'
+
+
+def remember_unconfirmed_close(pos, order_id):
+    ids = pos.setdefault(UNCONFIRMED_CLOSES_KEY, [])
+    if str(order_id) not in [str(i) for i in ids]:
+        ids.append(order_id)
+
+
+def settle_earlier_closes(client, pos, pnl):
+    """Add to ``pnl`` what earlier unconfirmed closes of ``pos`` executed.
+
+    Returns (total_pnl, details or None). Clears the stored ids; ids that
+    cannot be read are reported in details so the gap stays visible.
+    """
+    order_ids = pos.pop(UNCONFIRMED_CLOSES_KEY, None)
+    if not order_ids:
+        return pnl, None
+    extra, executed, unresolved = earlier_closes_pnl(client, pos.get('symbol'), pos.get('entry_price'), order_ids)
+    details = {'order_ids': [str(i) for i in order_ids], 'earlier_executed_qty': executed,
+               'earlier_pnl': round(extra, 8), 'unresolved_order_ids': [str(i) for i in unresolved]}
+    return (pnl or 0.0) + extra, details
+
+
 def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sleep=None,
-                       label='Cierre CORTO'):
+                       label='Cierre CORTO', on_unconfirmed=None):
     """Send a reduceOnly MARKET BUY and return (status, pnl).
 
     - ('closed', pnl): the lookup confirmed FILLED for the full quantity; pnl
@@ -144,6 +202,13 @@ def close_short_market(client, symbol, qty, entry, price_now, *, alert=None, sle
         'posición conservada hasta reconciliar',
         'unconfirmed',
     )
+    if on_unconfirmed is not None and order_id not in (None, ''):
+        # The caller keeps the order id so a later close can book what it
+        # executed (audit F-28).
+        try:
+            on_unconfirmed(order_id)
+        except Exception:
+            pass
     return UNCONFIRMED, None
 
 

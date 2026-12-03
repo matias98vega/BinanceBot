@@ -751,6 +751,16 @@ def send_alert(msg, event_key=None):
             return
     except Exception:
         pass
+    # openclaw skips a repeat only when it already delivered this exact
+    # message in the active episode (audit F-21 follow-up); a failed send or
+    # a different message on the same key still reaches it.
+    repeat = False
+    if event_key:
+        try:
+            from telegram_alerts import openclaw_already_delivered
+            repeat = openclaw_already_delivered(event_key, msg)
+        except Exception:
+            repeat = False
     try:
         from telegram_alerts import send_telegram_alert
         lower = str(msg).lower()
@@ -803,13 +813,18 @@ def send_alert(msg, event_key=None):
         )
     except Exception:
         pass
+    if repeat:
+        return
     try:
-        subprocess.run([
+        result = subprocess.run([
             'openclaw', 'message', 'send',
             '--channel', 'jarvis',
             '--target', config.ALERT_TARGET,
             '--message', msg
         ], timeout=10, capture_output=True)
+        if event_key and getattr(result, 'returncode', 1) == 0:
+            from telegram_alerts import record_openclaw_delivered
+            record_openclaw_delivered(event_key, msg)
     except Exception:
         pass
 

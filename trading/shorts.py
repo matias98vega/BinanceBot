@@ -456,15 +456,19 @@ def manage_short(pos, state):
     # return a row for this symbol with no short amount. An empty or malformed
     # response is unknown, never "flat" (it would cancel live protections).
     if _short_position_confirmed_flat(sym):
-        # Posición cerrada (TP ejecutado o liquidada)
-        pnl = (entry - price_now) * qty * (1 - config.FUTURES_FEE_RATE * 2)
+        # Posición cerrada (TP ejecutado o liquidada). Earlier unconfirmed
+        # closes are booked with their own fills and the rest is estimated at
+        # the current price (audit F-28).
+        earlier_pnl, earlier_executed = _settle_earlier_closes_on_flat(pos)
+        remaining = max(float(qty or 0) - earlier_executed, 0.0)
+        pnl = (entry - price_now) * remaining * (1 - config.FUTURES_FEE_RATE * 2)
         # The position is gone: cancel whichever protection is still live
         # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
         _cancel_short_protections(pos)
         if price_now < entry:
-            return 'closed_tp', price_now, pnl
+            return 'closed_tp', price_now, pnl + earlier_pnl
         else:
-            return 'closed_sl', price_now, abs(pnl) * -1
+            return 'closed_sl', price_now, abs(pnl) * -1 + earlier_pnl
 
     # SL check: guardian software actúa siempre que no haya SL nativo válido en el exchange.
     # Si hay sl_order_id registrado, verificamos que la orden siga activa.
@@ -656,11 +660,41 @@ def _close_short_market(symbol, qty, entry, price_now, pos=None):
         BINANCE, symbol, qty, entry, price_now,
         alert=lambda message, kind='': utils.send_alert(message, event_key=_kind_key(event_key, kind)),
         sleep=time.sleep, label='Cierre CORTO',
+        on_unconfirmed=(lambda order_id: futures_close.remember_unconfirmed_close(pos, order_id))
+        if pos is not None else None,
     )
+    if status == futures_close.CLOSED and pos is not None:
+        pnl = _settle_earlier_closes(pos, pnl)
     if status == futures_close.CLOSED and event_key:
         for key in (event_key, _kind_key(event_key, 'unconfirmed')):
             utils.rearm_telegram_alert_event(key)
     return status, pnl
+
+
+def _settle_earlier_closes_on_flat(pos):
+    """(earlier_pnl, earlier_executed_qty) for a SHORT found flat (audit F-28)."""
+    if not pos.get(futures_close.UNCONFIRMED_CLOSES_KEY):
+        return 0.0, 0.0
+    total, details = _settle_earlier_closes(pos, 0.0, with_details=True)
+    return total, float((details or {}).get('earlier_executed_qty') or 0.0)
+
+
+def _settle_earlier_closes(pos, pnl, with_details=False):
+    """Book what earlier unconfirmed closes executed (audit F-28)."""
+    total, details = futures_close.settle_earlier_closes(BINANCE, pos, pnl)
+    if details:
+        try:
+            decision_timeline.record_order_event(
+                'short_earlier_close_booked', pos.get('symbol'), 'SHORT',
+                f'SHORT {pos.get("symbol")}: PnL de cierres previos sin confirmar sumado al trade',
+                level='WARNING' if details['unresolved_order_ids'] else 'INFO',
+                details=details, related_trade_id=pos.get('id'),
+            )
+        except Exception:
+            pass
+    if with_details:
+        return total, details
+    return total
 
 
 def _close_not_confirmed(pos, price_now, status, reason):

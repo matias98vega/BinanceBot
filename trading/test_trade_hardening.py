@@ -17,13 +17,15 @@ import utils
 
 
 def _http_error(body):
-    return HTTPError(
+    error = HTTPError(
         url='https://api.binance.test',
         code=400,
         msg='Bad Request',
         hdrs={},
         fp=io.BytesIO(body.encode('utf-8')),
     )
+    error.binance_body = body  # as utils._urlopen sets it in production
+    return error
 
 
 class TradeHardeningTests(unittest.TestCase):
@@ -170,6 +172,7 @@ class TradeHardeningTests(unittest.TestCase):
         'step_size': 0.1, 'min_qty': 0.1, 'min_notional': 1.0
     })
     @patch('utils.get_asset_spot', return_value=0.0)
+    @patch('utils.get_spot_account', return_value={'balances': [{'asset': 'ETH', 'free': '0', 'locked': '0'}]})
     def test_guardian_cleans_state_when_long_balance_is_zero(self, *_):
         status, closed_qty = sl_guardian._close_spot_market('ETHUSDT', 5.0, 1.0)
         self.assertEqual(status, 'already_closed')

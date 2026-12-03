@@ -83,7 +83,7 @@ class CapabilityHistoryTests(unittest.TestCase):
         report = check_version_consistency.validate(trades_path='/missing', commit_checker=lambda commit: True)
         self.assertTrue(report['feature_schema_independent'])
         self.assertIsNone(report['deployed_model_version'])
-        self.assertEqual('v1.12-approved-risk-guards', version_history.current_version())
+        self.assertEqual('v1.13-execution-follow-ups', version_history.current_version())
 
     def test_partial_spot_quantity_safety_references_behavior_commit(self):
         capability = next(
@@ -194,6 +194,16 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertTrue(capability['behavioral'])
         self.assertEqual(('v1.12-approved-risk-guards',), capability['bot_versions'])
         self.assertEqual('6aebfca8a45681a78cf9a720fc13ba5b5a01a754', capability['introduced_by_commit'])
+
+    def test_execution_follow_ups_reference_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'execution-follow-ups-v1'
+        )
+        self.assertEqual('IMPLEMENTED', capability['status'])
+        self.assertTrue(capability['behavioral'])
+        self.assertEqual(('v1.13-execution-follow-ups',), capability['bot_versions'])
+        self.assertEqual('e194d7451b2f4692aa926020115650b12df96349', capability['introduced_by_commit'])
 
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'
