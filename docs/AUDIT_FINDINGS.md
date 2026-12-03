@@ -741,3 +741,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-09, F-11 | [PR #10](https://github.com/matias98vega/BinanceBot/pull/10) | Lock de proceso permanente (sin carrera bot/Guardian) y tests sin acceso a Binance real |
 | 2026-12-03 | F-26, F-11 (proxy) | [PR #11](https://github.com/matias98vega/BinanceBot/pull/11) | LONG re-protegido si su OCO termina sin ejecutarse, y guard offline sin túnel por proxy local |
 | 2026-12-03 | F-12 (mitigación) | [PR #12](https://github.com/matias98vega/BinanceBot/pull/12) | El auto-deploy limpia compilaciones interrumpidas (OOM) y reintenta en vez de fallar para siempre |
+| 2026-12-03 | F-12 (mitigación) | [PR #13](https://github.com/matias98vega/BinanceBot/pull/13) | La auditoría de datos del deploy deja de cargar el histórico en memoria (OOM en el VPS) |

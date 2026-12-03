@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -68,6 +69,39 @@ class AuditDataQualityTests(unittest.TestCase):
         ])
         self.write_jsonl('trading/trade_analytics.jsonl', [])
         self.valid_bot_state()
+
+    def test_streamed_jsonl_is_validated_without_keeping_records(self):
+        # The deploy validation was OOM-killed holding every history line in
+        # memory; files only validated line by line must not be retained.
+        path = os.path.join(self.project, 'data', 'history', 'big.jsonl')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('{"timestamp": "2026-01-02T00:00:00Z"}\n{"timestamp": "2026-01-01T00:00:00Z"}\nnot json\n')
+        report = audit_data_quality.AuditReport()
+        records = audit_data_quality._read_jsonl(path, report, keep_records=False)
+        self.assertEqual(records, [])
+        self.assertEqual(report.records_checked, 2)
+        self.assertTrue(any('linea corrupta' in str(e) for e in report.errors))
+        self.assertTrue(any('fuera de orden' in str(w) for w in report.warnings + report.legacy_warnings))
+
+    def test_audit_project_streams_files_it_does_not_reuse(self):
+        history = os.path.join(self.project, 'data', 'history')
+        for name in ('timeline.jsonl', 'features.jsonl', 'capital_ledger.jsonl', 'trades.jsonl'):
+            with open(os.path.join(history, name), 'a', encoding='utf-8') as handle:
+                handle.write('{"timestamp": "2026-01-01T00:00:00Z"}\n')
+        real = audit_data_quality._read_jsonl
+        kept = {}
+
+        def spy(path, report, **kwargs):
+            kept[os.path.basename(path)] = kwargs.get('keep_records', True)
+            return real(path, report, **kwargs)
+
+        with patch.object(audit_data_quality, '_read_jsonl', side_effect=spy):
+            audit_data_quality.audit_project(self.project)
+        self.assertFalse(kept['timeline.jsonl'])
+        self.assertFalse(kept['decision_snapshots.jsonl'])
+        self.assertTrue(kept['features.jsonl'])
+        self.assertTrue(kept['capital_ledger.jsonl'])
+        self.assertTrue(kept['trades.jsonl'])
 
     def test_jsonl_corrupt_line_is_critical(self):
         self.valid_bot_state()

@@ -734,7 +734,14 @@ def _read_json(path, report, required=False):
         return None
 
 
-def _read_jsonl(path, report, required=False, closed_trade_ids=None, active_context=None, pause_context=None):
+def _read_jsonl(path, report, required=False, closed_trade_ids=None, active_context=None, pause_context=None,
+                keep_records=True):
+    """Validate a JSONL file line by line.
+
+    With ``keep_records=False`` every line is still validated but records are
+    not kept: large history files (timeline, snapshots) would otherwise all be
+    held in memory at once, which OOM-killed the deploy validation on the VPS.
+    """
     records = []
     if not os.path.exists(path):
         if required:
@@ -780,7 +787,8 @@ def _read_jsonl(path, report, required=False, closed_trade_ids=None, active_cont
                 if current_dt:
                     previous_dt = current_dt
                     previous_record = record
-                records.append(record)
+                if keep_records:
+                    records.append(record)
                 report.records_checked += 1
     except Exception as exc:
         report.error(path, f'no se pudo leer JSONL: {exc}')
@@ -1099,7 +1107,8 @@ def _audit_operational_state(path, report):
     if not os.path.exists(path):
         report.informational_warning(path, "operational evidence file not created yet; pre-deployment history remains legacy")
         return
-    rows = []
+    # Streamed: only the latest heartbeat and the latest row are needed.
+    latest = heartbeat = None
     try:
         with open(path, encoding="utf-8") as handle:
             for line_no, line in enumerate(handle, 1):
@@ -1108,19 +1117,20 @@ def _audit_operational_state(path, report):
                 except Exception as exc:
                     report.warning(path, f"operational evidence corrupt line={line_no} error={exc}")
                     continue
-                if isinstance(row, dict): rows.append(row)
+                if isinstance(row, dict):
+                    latest = row
+                    if row.get("event_type") == "operational_heartbeat":
+                        heartbeat = row
     except Exception as exc:
         report.warning(path, f"operational evidence unreadable error={exc}")
         return
-    if not rows:
+    if latest is None:
         report.informational_warning(path, "operational evidence file empty")
         return
-    heartbeat = next((row for row in reversed(rows) if row.get("event_type") == "operational_heartbeat"), None)
     if heartbeat and report.reference_time:
         stamp, _ = _parse_ts(heartbeat.get("observed_at"))
         if stamp and (report.reference_time - stamp).total_seconds() > 1800:
             report.warning(path, f"operational heartbeat stale observed_at={heartbeat.get('observed_at')}")
-    latest = rows[-1]
     if latest.get("state") in {"ERROR", "BLOCKED_EXCHANGE_UNKNOWN", "BLOCKED_RECONCILIATION"}:
         report.warning(path, f"material operational state={latest.get('state')} reason={latest.get('reason_code')}")
 
@@ -1165,49 +1175,58 @@ def _audit_pre_entry_evidence(path, report):
     if not os.path.exists(path):
         report.info(path, 'pre-entry durable evidence not created yet')
         return
-    evaluations, outcomes, duplicate_ids = {}, [], set()
+    # Streamed line by line; per evaluation only the counters below are kept
+    # (the last record for an id wins, as before).
+    evaluations, outcome_ids, duplicate_ids = {}, [], set()
     try:
-        with open(path, 'rb') as handle:
-            raw = handle.read()
+        handle = open(path, 'rb')
     except Exception as exc:
         report.error(path, f'cannot read pre-entry evidence: {exc}')
         return
-    lines = raw.splitlines(keepends=True)
-    if not raw:
-        report.info(path, 'pre-entry durable evidence is empty')
-        return
-    for number, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except Exception as exc:
-            if number == len(lines) and not line.endswith(b'\n') and time.time() - os.path.getmtime(path) < 300:
-                report.informational_warning(path, f'active final partial line #{number}: {exc}')
+    with handle:
+        current = handle.readline()
+        if not current:
+            report.info(path, 'pre-entry durable evidence is empty')
+            return
+        number = 0
+        while current:
+            following = handle.readline()
+            number += 1
+            line, current = current, following
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except Exception as exc:
+                if not following and not line.endswith(b'\n') and time.time() - os.path.getmtime(path) < 300:
+                    report.informational_warning(path, f'active final partial line #{number}: {exc}')
+                else:
+                    report.error(path, f'invalid pre-entry evidence line #{number}: {exc}')
+                continue
+            report.records_checked += 1
+            if record.get('evidence_schema_version') != 1:
+                report.error(path, f'line #{number}: unsupported evidence_schema_version')
+            evaluation_id = record.get('evaluation_id')
+            if record.get('event_type') == 'GATE_EVALUATION':
+                if evaluation_id in evaluations:
+                    duplicate_ids.add(evaluation_id)
+                evaluations[evaluation_id] = (
+                    sum(not mismatch.get('filters_available') for mismatch in record.get('mismatches') or []),
+                    str(record.get('freshness_status')) == 'STALE',
+                )
+            elif record.get('event_type') == 'GATE_ENTRY_OUTCOME':
+                outcome_ids.append(evaluation_id)
             else:
-                report.error(path, f'invalid pre-entry evidence line #{number}: {exc}')
-            continue
-        report.records_checked += 1
-        if record.get('evidence_schema_version') != 1:
-            report.error(path, f'line #{number}: unsupported evidence_schema_version')
-        evaluation_id = record.get('evaluation_id')
-        if record.get('event_type') == 'GATE_EVALUATION':
-            if evaluation_id in evaluations:
-                duplicate_ids.add(evaluation_id)
-            evaluations[evaluation_id] = record
-        elif record.get('event_type') == 'GATE_ENTRY_OUTCOME':
-            outcomes.append(record)
-        else:
-            report.error(path, f'line #{number}: invalid gate evidence event_type')
+                report.error(path, f'line #{number}: invalid gate evidence event_type')
     if duplicate_ids:
         report.warning(path, f'duplicate evaluation_id count={len(duplicate_ids)}')
-    orphan = [row for row in outcomes if row.get('evaluation_id') not in evaluations]
+    orphan = [evaluation_id for evaluation_id in outcome_ids if evaluation_id not in evaluations]
     if orphan:
         report.warning(path, f'outcome without evaluation count={len(orphan)}')
-    missing_filters = sum(not mismatch.get('filters_available') for row in evaluations.values() for mismatch in row.get('mismatches') or [])
+    missing_filters = sum(missing for missing, _stale in evaluations.values())
     if missing_filters:
         report.info(path, f'pre-entry mismatches without cached filters={missing_filters}')
-    stale = sum(str(row.get('freshness_status')) == 'STALE' for row in evaluations.values())
+    stale = sum(is_stale for _missing, is_stale in evaluations.values())
     if stale:
         report.warning(path, f'stale pre-entry evidence count={stale}')
 
@@ -1229,8 +1248,11 @@ def _audit_ml_dataset_artifact(project_dir, report):
             if not path or not os.path.isfile(path):
                 stale.append(name); continue
             import hashlib
+            hasher = hashlib.sha256()
             with open(path, 'rb') as source_file:
-                digest = hashlib.sha256(source_file.read()).hexdigest()
+                for chunk in iter(lambda: source_file.read(1 << 20), b''):
+                    hasher.update(chunk)
+            digest = hasher.hexdigest()
             if digest != expected:
                 stale.append(name)
         if stale:
@@ -1290,18 +1312,25 @@ def audit_project(project_dir=PROJECT_DIR):
         active_context=active_context,
         pause_context=pause_context,
     )
-    decision_snapshots = _read_jsonl(_project_path(trading_dir, 'decision_snapshots.jsonl'), report, required=True, pause_context=pause_context)
+    checked_before = report.records_checked
+    _read_jsonl(_project_path(trading_dir, 'decision_snapshots.jsonl'), report, required=True,
+                pause_context=pause_context, keep_records=False)
+    decision_snapshots = report.records_checked - checked_before
     closed_trade_ids = _collect_closed_trade_ids(trade_analytics + trades_history)
+    features_path = _project_path(history_dir, 'features.jsonl')
+    ledger_path = _project_path(history_dir, 'capital_ledger.jsonl')
     for path in history_jsonl_paths:
         if path == trades_path:
             continue
-        history_records[path] = _read_jsonl(
+        records = _read_jsonl(
             path,
             report,
             closed_trade_ids=closed_trade_ids,
             active_context=active_context,
             pause_context=pause_context,
+            keep_records=path in (features_path, ledger_path),
         )
+        history_records[path] = records
 
     all_trade_records = trade_analytics + trades_history
     trade_ids = _collect_trade_ids(all_trade_records)
@@ -1310,11 +1339,9 @@ def audit_project(project_dir=PROJECT_DIR):
     if trades_history:
         _audit_trade_records(_project_path(history_dir, 'trades.jsonl'), trades_history, report, active_context=active_context)
 
-    features_path = _project_path(history_dir, 'features.jsonl')
     if features_path in history_records:
         _audit_feature_records(features_path, history_records[features_path], report, trade_ids=trade_ids)
 
-    ledger_path = _project_path(history_dir, 'capital_ledger.jsonl')
     if ledger_path in history_records:
         _audit_capital_ledger(ledger_path, history_records[ledger_path], report, closed_trade_ids)
     else:
