@@ -1072,6 +1072,14 @@ ganancia). Pendiente: leer la comisión real de cada fill del exchange en vez
 de estimarla, y el funding de los SHORT. Los trades históricos conservan su PnL
 bruto (corregirlos requiere aprobación). Versión `v1.16-net-pnl-accounting`.
 
+**Pendientes registrados en la revisión del PR #24.** El cierre LONG del
+Guardian contabiliza al precio leído antes de vender, no al fill de la orden
+MARKET (`_close_spot_market` no devuelve el precio). Un cierre preventivo que
+deja polvo no carga el costo de ese resto. Las estadísticas globales de
+Telegram suman PnL bruto (antes de v1.16) y neto (desde v1.16); para comparar,
+filtrar por versión. Los cierres simulados (`DRY_RUN` o posiciones `dry_run`)
+no se registran en el ledger.
+
 ---
 
 ## F-35 — El capital de Telegram ignora las monedas que quedan en Spot

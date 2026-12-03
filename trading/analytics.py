@@ -204,8 +204,11 @@ class AnalyticsLogger:
         self._record_history_close(record, extra)
         try:
             import capital_ledger
-            capital_ledger.register_trade_close(
-                trade_id, pnl_usdt, symbol=symbol, side=side, closed_at=exit_iso)
+            import config
+            # Simulated closes never reach the capital ledger (review of F-33).
+            if not (getattr(config, 'DRY_RUN', False) or extra.get('dry_run')):
+                capital_ledger.register_trade_close(
+                    trade_id, pnl_usdt, symbol=symbol, side=side, closed_at=exit_iso)
         except Exception as exc:
             import logging
             logging.warning('capital ledger trade close failed trade_id=%s error=%s', trade_id, exc)

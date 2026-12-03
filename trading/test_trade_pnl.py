@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -104,6 +105,31 @@ class LedgerTradeCloseTests(unittest.TestCase):
                                        symbol='YUSDT', side='SHORT')
         book.assert_called_once()
         self.assertEqual(('short_Y_1', 1.5), book.call_args.args[:2])
+
+    def _close(self, **kwargs):
+        import analytics
+        with tempfile.TemporaryDirectory() as tmp:
+            logger = analytics.AnalyticsLogger(path=os.path.join(tmp, 'analytics.jsonl'))
+            with patch.object(logger, '_record_history_close'), \
+                 patch('decision_timeline.record_event'), \
+                 patch.object(capital_ledger, 'register_trade_close') as book:
+                logger.log_trade_close('short_Y_1', 9.0, 'TP', 1.5, entry_price=10.0,
+                                       symbol='YUSDT', side='SHORT', **kwargs)
+        return book
+
+    def test_dry_run_close_is_not_booked(self):
+        self._close(dry_run=True).assert_not_called()
+
+    def test_global_dry_run_is_not_booked(self):
+        with patch.object(config, 'DRY_RUN', True):
+            self._close().assert_not_called()
+
+    def test_safe_log_close_flags_dry_run_positions(self):
+        from orchestration import persistence_pipeline
+        analytics_mock = unittest.mock.Mock()
+        persistence_pipeline.safe_log_close({'id': 's1', 'symbol': 'Y', 'direction': 'short', 'dry_run': True},
+                                            9.0, 'TP', 1.0, analytics_mock)
+        self.assertTrue(analytics_mock.log_trade_close.call_args.kwargs['dry_run'])
 
 
 if __name__ == '__main__':
