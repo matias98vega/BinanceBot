@@ -43,7 +43,7 @@ Severidad:
 | F-09 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Carrera en el lock: un lock vacío se considera stale y se borra |
 | F-10 | Media | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Auto-blacklist "3 SL en 5 días" no persiste |
 | F-11 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Tests que llaman a Binance real |
-| F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
+| F-12 | Media | RESUELTO (por procedimiento: deploy solo con exposición cero) | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
 | F-13 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests dependientes del orden de importación y con `sleep` reales |
 | F-14 | Baja | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Guardian: contadores de riesgo inconsistentes con el ciclo |
 | F-15 | Baja | RESUELTO (mergeado; deploy pendiente) | Guardian: PnL de cleanup por SL nativo estimado con precio actual |
@@ -59,8 +59,8 @@ Severidad:
 | F-25 | Baja | RESUELTO (mergeado; deploy pendiente) | El vaciado previo al deploy no se ve en Telegram ni en BotState |
 | F-26 | Alta | RESUELTO (desplegado en `61a9880`) | Trailing LONG: si falla la nueva OCO, la posición queda sin SL de exchange ni de software |
 | F-27 | Baja | RESUELTO (mergeado; deploy pendiente) | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
-| F-28 | Baja | ABIERTO | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
-| F-29 | Media | ABIERTO | OCO de protección con resultado desconocido fuera de la entrada LONG |
+| F-28 | Baja | RESUELTO (mergeado; deploy pendiente) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
+| F-29 | Media | RESUELTO (mergeado; deploy pendiente) | OCO de protección con resultado desconocido fuera de la entrada LONG |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -415,7 +415,7 @@ bajo `BINANCEBOT_TEST_MODE`) que haga fallar cualquier conexión saliente.
 
 ## F-12 — Gate de deploy acoplado a v1.5→v1.7 y a hashes fijos
 
-- **Severidad:** Media · **Estado:** ABIERTO · **Requiere autorización** (despliegue)
+- **Severidad:** Media · **Estado:** RESUELTO (por procedimiento)
 - **Archivo:** `ops/deploy_spot_safety.py:1036` (`_final_v17_compatibility`).
 
 **Problema.** Con LONGs abiertos, la compatibilidad exige que la release actual
@@ -438,6 +438,14 @@ mientras hay un deploy pendiente, el ciclo no abre entradas nuevas
 (`trading/deploy_drain.py`, aviso `/run/binancebot-deploy-drain`) y el bot se
 vacía solo. El aviso vence a la hora y el automatizador lo retira si el deploy
 falla o queda bloqueado.
+
+**Resolución (2026-12-03).** Se adopta la segunda opción propuesta: el deploy
+se hace solo con exposición cero, y queda documentado como política en
+`docs/AUTO_DEPLOY.md`. El automatizador ya lo garantiza (espera cero
+posiciones y vacía el bot con el aviso de drenaje). El chequeo de
+compatibilidad v1.5→v1.7 queda como código heredado que no se actualiza por
+versión; no bloquea deploys con cero posiciones.
+
 
 ## F-13 — Tests dependientes del orden y con `sleep` reales
 
@@ -606,8 +614,9 @@ exacto del mensaje, y este incluye el precio, así que no deduplica.
 `short_close:<id>`. El episodio se rearma cuando el cierre se confirma o el
 precio vuelve del lado sano del SL. Un cierre aceptado pero sin confirmar
 (posible ejecución parcial) usa su propio episodio (`:unconfirmed`), así no lo
-oculta un "no enviado" anterior. La deduplicación cubre Telegram: el canal
-openclaw y `critical_alerts` del Guardian siguen recibiendo cada corrida.
+oculta un "no enviado" anterior. Desde v1.13 una alerta repetida de un episodio
+activo tampoco va al canal openclaw; `critical_alerts` del Guardian (stdout)
+sigue listándolas en cada corrida.
 Versión `v1.11-protective-order-idempotency` (capability `protective-order-idempotency-v1`).
 
 ## F-22 — Reintento de cierre SHORT no confirmado sin releer el tamaño real
@@ -803,7 +812,7 @@ tras correr la suite no cambia ningún archivo fuera de temporales.
 
 ## F-28 — Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes
 
-- **Severidad:** Baja · **Estado:** ABIERTO
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado; deploy pendiente)
 - **Archivo:** `trading/shorts.py` (`_close_short_market`), `trading/sl_guardian.py`.
 - **Origen:** revisión independiente del PR #14 (F-22).
 
@@ -817,9 +826,17 @@ local y el PnL se calculaba igual sobre el ejecutado, así que no empeora.
 **Corrección propuesta.** Guardar el `orderId` del cierre no confirmado y, al
 reintentar, sumar su fill real al PnL del trade.
 
+**Resolución.** Un cierre aceptado pero sin confirmar guarda su `orderId` en
+la posición (`unconfirmed_close_order_ids`; el Guardian persiste el estado
+para conservarlo). Cuando un cierre posterior se confirma, se suma al PnL del
+trade lo que ejecutaron esas órdenes (`futures_close.settle_earlier_closes`),
+con un evento `short_earlier_close_booked`; las órdenes que no se pueden leer
+quedan listadas en `unresolved_order_ids`. Versión `v1.13-execution-follow-ups`.
+
+
 ## F-29 — OCO de protección con resultado desconocido fuera de la entrada LONG
 
-- **Severidad:** Media · **Estado:** ABIERTO
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado; deploy pendiente)
 - **Archivo:** `trading/order_idempotency.py` (`place_protective_oco`) y sus
   llamadores (trailing, `_recolocar_oco`, parcial, cierre preventivo,
   auditoría de huérfanos).
@@ -837,6 +854,14 @@ llamadores adopten la lista enviada (`protective_list_client_id` ya viaja en
 la excepción) antes de borrar ids o marcar la posición sin protección.
 
 ---
+
+**Resolución.** Si la consulta directa por `listClientOrderId` falla,
+`place_protective_oco` busca la lista en `openOrderList` antes de rendirse; el
+error marca `protective_outcome_unknown` cuando ninguna consulta pudo
+descartarla. El Guardian ya no da por cerrado un LONG sin saldo libre si hay
+saldo bloqueado (o no se puede leer): devuelve `locked`, conserva la posición
+y alerta CRITICAL. Versión `v1.13-execution-follow-ups`.
+
 
 ## Observaciones de estrategia
 
@@ -877,3 +902,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-23, F-22, F-21, F-15 | [PR #14](https://github.com/matias98vega/BinanceBot/pull/14) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |
 | 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | [PR #15](https://github.com/matias98vega/BinanceBot/pull/15) | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |
 | 2026-12-03 | F-10, F-14, S-04 | [PR #16](https://github.com/matias98vega/BinanceBot/pull/16) (v1.12) | Aprobados por el operador: blacklist por 3 SL persistente, reglas de riesgo del ciclo en el Guardian y límite total de 3 posiciones |
+| 2026-12-03 | F-12, F-28, F-29, F-21 (openclaw) | PR #17 (v1.13) | Deploy solo con exposición cero como política; PnL de cierres SHORT previos; OCO con resultado desconocido y saldo bloqueado; alertas repetidas fuera de openclaw |

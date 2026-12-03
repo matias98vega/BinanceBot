@@ -39,12 +39,26 @@ class GuardianLongCloseTests(unittest.TestCase):
         self.assertEqual(status, 'balance_unknown')
         post.assert_not_called()
 
-    def test_real_zero_balance_is_still_already_closed(self):
+    def _zero_free(self, account):
         with patch.object(sl_guardian.BINANCE, 'get_spot_filters', return_value=FILTERS), \
              patch.object(sl_guardian.BINANCE, 'get_asset_spot', return_value=0.0), \
+             patch.object(sl_guardian.BINANCE, 'get_spot_account', **account), \
              patch('decision_timeline.record_guardian_event'):
             status, _ = sl_guardian._close_spot_market('ETHUSDT', 5.0, 1.0)
+        return status
+
+    def test_real_zero_balance_is_still_already_closed(self):
+        status = self._zero_free({'return_value': {'balances': [{'asset': 'ETH', 'free': '0', 'locked': '0'}]}})
         self.assertEqual(status, 'already_closed')
+
+    def test_locked_balance_is_not_already_closed(self):
+        # F-29: coins locked by an untracked OCO are not a closed position.
+        status = self._zero_free({'return_value': {'balances': [{'asset': 'ETH', 'free': '0', 'locked': '5'}]}})
+        self.assertEqual(status, 'locked')
+
+    def test_unreadable_locked_balance_is_not_already_closed(self):
+        status = self._zero_free({'side_effect': TimeoutError('simulated')})
+        self.assertEqual(status, 'locked')
 
     def test_sell_with_no_execution_is_not_closed(self):
         with patch.object(sl_guardian.BINANCE, 'get_spot_filters', return_value=FILTERS), \

@@ -143,6 +143,14 @@ def _event_active(event_key):
     return bool(isinstance(previous, dict) and previous.get('active') is True)
 
 
+def is_alert_event_active(event_key):
+    """True while an alert episode is active (its repeats are suppressed)."""
+    try:
+        return bool(event_key) and _event_active(event_key)
+    except Exception:
+        return False
+
+
 def rearm_alert_event(event_key):
     """Persist ACTIVE -> INACTIVE for one semantic alert episode."""
     event_key = _normalize_event_key(event_key)

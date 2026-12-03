@@ -656,11 +656,31 @@ def _close_short_market(symbol, qty, entry, price_now, pos=None):
         BINANCE, symbol, qty, entry, price_now,
         alert=lambda message, kind='': utils.send_alert(message, event_key=_kind_key(event_key, kind)),
         sleep=time.sleep, label='Cierre CORTO',
+        on_unconfirmed=(lambda order_id: futures_close.remember_unconfirmed_close(pos, order_id))
+        if pos is not None else None,
     )
+    if status == futures_close.CLOSED and pos is not None:
+        pnl = _settle_earlier_closes(pos, pnl)
     if status == futures_close.CLOSED and event_key:
         for key in (event_key, _kind_key(event_key, 'unconfirmed')):
             utils.rearm_telegram_alert_event(key)
     return status, pnl
+
+
+def _settle_earlier_closes(pos, pnl):
+    """Book what earlier unconfirmed closes executed (audit F-28)."""
+    total, details = futures_close.settle_earlier_closes(BINANCE, pos, pnl)
+    if details:
+        try:
+            decision_timeline.record_order_event(
+                'short_earlier_close_booked', pos.get('symbol'), 'SHORT',
+                f'SHORT {pos.get("symbol")}: PnL de cierres previos sin confirmar sumado al trade',
+                level='WARNING' if details['unresolved_order_ids'] else 'INFO',
+                details=details, related_trade_id=pos.get('id'),
+            )
+        except Exception:
+            pass
+    return total
 
 
 def _close_not_confirmed(pos, price_now, status, reason):

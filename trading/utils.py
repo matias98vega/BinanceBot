@@ -751,6 +751,15 @@ def send_alert(msg, event_key=None):
             return
     except Exception:
         pass
+    # An episode already alerted is a repeat for every channel, not only
+    # Telegram (audit F-21 follow-up): check before Telegram marks it active.
+    repeat = False
+    if event_key:
+        try:
+            from telegram_alerts import is_alert_event_active
+            repeat = is_alert_event_active(event_key)
+        except Exception:
+            repeat = False
     try:
         from telegram_alerts import send_telegram_alert
         lower = str(msg).lower()
@@ -803,6 +812,8 @@ def send_alert(msg, event_key=None):
         )
     except Exception:
         pass
+    if repeat:
+        return
     try:
         subprocess.run([
             'openclaw', 'message', 'send',

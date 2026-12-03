@@ -110,14 +110,33 @@ class ProtectiveOcoTests(unittest.TestCase):
         self.assertEqual(len(lookups), 3)
         self.assertTrue(caught.exception.protective_list_client_id.startswith('pol_'))
 
-    def test_failed_lookup_keeps_the_original_error(self):
+    def test_failed_lookup_falls_back_to_open_lists(self):
+        # F-29: the direct lookup failed but the sent list is open: use it.
         client = _client()
         error = FakeBinanceError('Service unavailable', code=-1001, status=503)
         with _lose_response(client, error), \
              patch.object(order_idempotency, 'find_order_list', side_effect=RuntimeError('lookup down')):
+            result = self.place(client)
+        self.assertEqual(result['orderListId'], _lists(client)[0]['orderListId'])
+        self.assertEqual(len(_lists(client)), 1)
+
+    def test_every_lookup_failing_keeps_the_original_error_and_flags_it(self):
+        client = _client()
+        error = FakeBinanceError('Service unavailable', code=-1001, status=503)
+        with _lose_response(client, error), \
+             patch.object(order_idempotency, 'find_order_list', side_effect=RuntimeError('lookup down')), \
+             patch.object(order_idempotency, '_find_open_list', return_value=None):
             with self.assertRaises(FakeBinanceError) as caught:
                 self.place(client)
         self.assertIs(caught.exception, error)
+        self.assertTrue(caught.exception.protective_outcome_unknown)
+
+    def test_confirmed_absence_is_not_flagged_unknown(self):
+        client = _client()
+        client.state.set_balance('ETH', '0')
+        with self.assertRaises(FakeBinanceError) as caught:
+            self.place(client)
+        self.assertFalse(caught.exception.protective_outcome_unknown)
 
 
 class OpenLongProtectiveOcoTests(unittest.TestCase):
