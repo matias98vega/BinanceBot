@@ -774,9 +774,13 @@ datos reales. El guard de escrituras para tests (analytics y estado
 operativo) no cubre este archivo. Detectado porque un test nuevo lo creó en
 el contenedor de desarrollo (se borró y el test ahora lo mockea).
 
-**Resolución.** `residuals._save` no escribe el archivo real
-(`_PRODUCTION_STATUS_FILE`, capturado al importar) en procesos de test; las
-rutas temporales de los tests siguen funcionando.
+**Resolución.** `offline_guard.production_write_blocked` impide que un proceso de test
+escriba un archivo runtime real (ruta capturada al importar, antes de que los
+tests la redirijan a temporales). Lo usan `residuals._save`,
+`futures_reconciliation._write_json`, `utils.log_trade` y
+`utils.log_analysis`: la suite completa escribía además
+`futures_reconciliation_status.json` y `trades_log.txt` reales. Verificado:
+tras correr la suite no cambia ningún archivo fuera de temporales.
 
 
 ## F-28 — Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes
@@ -850,4 +854,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-12 (mitigación) | [PR #12](https://github.com/matias98vega/BinanceBot/pull/12) | El auto-deploy limpia compilaciones interrumpidas (OOM) y reintenta en vez de fallar para siempre |
 | 2026-12-03 | F-12 (mitigación) | [PR #13](https://github.com/matias98vega/BinanceBot/pull/13) | La auditoría de datos del deploy deja de cargar el histórico en memoria (OOM en el VPS) |
 | 2026-12-03 | F-23, F-22, F-21, F-15 | [PR #14](https://github.com/matias98vega/BinanceBot/pull/14) | OCO de protección idempotente, cierre SHORT con tamaño real, alertas por episodio y PnL real del SL nativo |
-| 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | PR #15 | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |
+| 2026-12-03 | F-13, F-16, F-17, F-18, F-25, F-27 | [PR #15](https://github.com/matias98vega/BinanceBot/pull/15) | Tests aislados y sin esperas reales, docs de versión, mojibake, blacklist atómica, razón `DEPLOY_DRAIN` y guard de residuals |

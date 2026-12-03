@@ -13,6 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 HISTORY_DIR = os.path.join(PROJECT_DIR, 'data', 'history')
 DEFAULT_STATUS_FILE = os.path.join(HISTORY_DIR, 'futures_reconciliation_status.json')
+_PRODUCTION_STATUS_FILE = os.path.abspath(DEFAULT_STATUS_FILE)  # audit F-27
 DEFAULT_TRADES_FILE = os.path.join(HISTORY_DIR, 'trades.jsonl')
 ALERT_THROTTLE_SECONDS = 6 * 3600
 
@@ -52,6 +53,10 @@ def _read_json(path, default=None):
 
 
 def _write_json(path, payload):
+    import offline_guard
+    if offline_guard.production_write_blocked(path, _PRODUCTION_STATUS_FILE):
+        logging.warning('futures reconciliation status write skipped in test process path=%s', path)
+        return
     try:
         payload = version_history.attach_version_metadata(payload)
         os.makedirs(os.path.dirname(path), exist_ok=True)

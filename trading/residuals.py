@@ -18,10 +18,8 @@ _PRODUCTION_STATUS_FILE = os.path.abspath(DEFAULT_STATUS_FILE)
 
 def _test_write_blocked(path):
     """Test processes never write the real residual status file (audit F-27)."""
-    if os.path.abspath(path) != _PRODUCTION_STATUS_FILE:
-        return False
     import offline_guard
-    return offline_guard.is_test_process()
+    return offline_guard.production_write_blocked(path, _PRODUCTION_STATUS_FILE)
 ALERT_THROTTLE_SECONDS = 12 * 3600
 
 

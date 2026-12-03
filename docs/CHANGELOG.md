@@ -2,7 +2,7 @@
 
 - No trading decision changes (`bot_version` unchanged).
 - Test processes get dummy Binance keys from the offline guard, so every test module imports on its own and a real `.env` never fills them (audit F-13). OCO lookup sleeps are mocked in tests (about 15 s less per run).
-- Tests never write the real `data/history/residuals_status.json` (F-27).
+- Test processes never write real runtime files: residual and Futures reconciliation status, `trades_log.txt` and `analysis_log.txt` (F-27).
 - The dynamic blacklist is written atomically through the release symlink (F-18).
 - A cycle paused by a pending deploy reports `MAINTENANCE`/`DEPLOY_DRAIN` instead of `IDLE_NO_SIGNAL`, visible in Telegram Diagnóstico (F-25).
 - Mojibake repaired in `cycle_runner.py` and `bot.py`, BOM removed (F-17); README, VERSION_HISTORY and ROADMAP point to `VERSION` instead of stale versions (F-16).

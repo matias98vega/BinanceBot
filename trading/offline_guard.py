@@ -94,6 +94,19 @@ def install():
     _installed = True
 
 
+def production_write_blocked(path, production_path):
+    """True when a test process is about to write a real runtime file.
+
+    ``production_path`` is captured at import, before tests patch module
+    paths to temporary files, so patched paths keep working (audit F-27).
+    """
+    try:
+        same = os.path.abspath(os.fspath(path)) == os.path.abspath(os.fspath(production_path))
+    except TypeError:
+        return False
+    return same and is_test_process()
+
+
 def install_if_test_process():
     if is_test_process():
         install()

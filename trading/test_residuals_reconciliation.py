@@ -209,6 +209,25 @@ class ResidualStatusTestGuardTests(unittest.TestCase):
         if existed:
             self.assertEqual(os.stat(real).st_mtime_ns, before)
 
+    def test_other_real_runtime_files_are_guarded(self):
+        import futures_reconciliation
+        import offline_guard
+        import utils
+        self.assertTrue(offline_guard.production_write_blocked(
+            futures_reconciliation.DEFAULT_STATUS_FILE, futures_reconciliation._PRODUCTION_STATUS_FILE))
+        with patch('builtins.open', side_effect=AssertionError('write attempted')):
+            futures_reconciliation._write_json(futures_reconciliation._PRODUCTION_STATUS_FILE, {'x': 1})
+            with patch.object(utils.config, 'TRADES_LOG', utils._PRODUCTION_TRADES_LOG), \
+                 patch.object(utils.config, 'ANALYSIS_LOG', utils._PRODUCTION_ANALYSIS_LOG):
+                utils.log_trade(1, 'BTCUSDT', 'long', 'WIN', 1.0, 11.0)
+                utils.log_analysis('long', None, {'MERCADO': 'fixture'})
+
+    def test_production_write_guard_needs_a_test_process(self):
+        import offline_guard
+        with patch.object(offline_guard, 'is_test_process', return_value=False):
+            self.assertFalse(offline_guard.production_write_blocked('/x/a.json', '/x/a.json'))
+        self.assertFalse(offline_guard.production_write_blocked('/x/b.json', '/x/a.json'))
+
     def test_patched_paths_still_write(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'residuals_status.json')

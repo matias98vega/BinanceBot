@@ -826,6 +826,16 @@ def rearm_telegram_alert_event(event_key):
 
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
+# Real log paths, captured before tests patch config (audit F-27).
+_PRODUCTION_TRADES_LOG = os.path.abspath(config.TRADES_LOG)
+_PRODUCTION_ANALYSIS_LOG = os.path.abspath(config.ANALYSIS_LOG)
+
+
+def _test_log_write_blocked(path, production_path):
+    import offline_guard
+    return offline_guard.production_write_blocked(path, production_path)
+
+
 def log_trade(trade_num, symbol, direction, result, pnl, capital_after):
     pair = symbol.replace('USDT', '/USDT')
     date = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())
@@ -833,6 +843,8 @@ def log_trade(trade_num, symbol, direction, result, pnl, capital_after):
     dir_str = '📈L' if direction == 'long' else '📉S'
     line = f'{trade_num:<4}| {dir_str} {pair:<12}| {result:<8}| {pnl_str:<12}| ${capital_after:<10.4f}| {date}\n'
     try:
+        if _test_log_write_blocked(config.TRADES_LOG, _PRODUCTION_TRADES_LOG):
+            return
         with open(config.TRADES_LOG, 'a', encoding='utf-8') as f:
             f.write(line)
     except Exception as e:
@@ -842,6 +854,8 @@ def log_analysis(direction, chosen, descarte):
     now = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())
     tag = 'LONG' if direction == 'long' else 'SHORT'
     try:
+        if _test_log_write_blocked(config.ANALYSIS_LOG, _PRODUCTION_ANALYSIS_LOG):
+            return
         with open(config.ANALYSIS_LOG, 'a', encoding='utf-8') as f:
             if chosen:
                 f.write(f'[{now}] {tag} ELEGIDO: {chosen["symbol"]} score={chosen["score"]} RSI={chosen["rsi"]:.0f} ATR={chosen["atr_pct"]:.2f}%\n')
