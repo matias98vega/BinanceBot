@@ -37,6 +37,12 @@ DRAIN_MAX_SECONDS="${AUTO_DEPLOY_DRAIN_MAX_SECONDS:-86400}"
 PROC_ROOT="${AUTO_DEPLOY_PROC_ROOT:-/proc}"
 RELEASES_ROOT="${AUTO_DEPLOY_RELEASES_ROOT:-/opt/binancebot/releases}"
 VENVS_ROOT="${AUTO_DEPLOY_VENVS_ROOT:-/opt/binancebot/venvs}"
+# Old releases are pruned: the current one plus this many others are kept
+# for rollback. Each release carries a full venv, so keeping every release
+# eventually fills the disk (incident 2026-12-03, Errno 28).
+KEEP_RELEASES="${AUTO_DEPLOY_KEEP_RELEASES:-2}"
+# A deploy builds a new release and venv; never start one with less free space.
+MIN_FREE_MB="${AUTO_DEPLOY_MIN_FREE_MB:-1024}"
 
 drain_on() {
   touch "$DRAIN_FLAG" 2>/dev/null && chmod 0644 "$DRAIN_FLAG" 2>/dev/null || say "DRAIN_FLAG_WRITE_FAILED"
@@ -211,6 +217,58 @@ clean_interrupted_candidates() {
   return 0
 }
 
+# Remove old releases and their paired venvs (same commit name), keeping the
+# current release and the KEEP_RELEASES most recent others. Never touches
+# *.building paths, a venv without a pruned release, the current venv or
+# anything a process still uses. Best effort: never fails.
+prune_old_releases() {
+  local current current_venv path commit venv kept=0
+  local -a doomed=()
+  current="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+  if [[ -z "$current" || ! -d "$current" ]]; then
+    say "PRUNE_SKIPPED current does not resolve"
+    return 0
+  fi
+  current_venv="$(readlink -f "${current}/.venv" 2>/dev/null || true)"
+  while IFS= read -r path; do
+    path="${path%/}"
+    [[ -n "$path" && "$path" != *.building && ! -L "$path" && -d "$path" ]] || continue
+    [[ "$(readlink -f "$path")" == "$current" ]] && continue
+    if (( kept < KEEP_RELEASES )); then
+      kept=$((kept + 1))
+      continue
+    fi
+    doomed+=("$path")
+  done < <(ls -1dt "$RELEASES_ROOT"/*/ 2>/dev/null || true)
+  for path in "${doomed[@]}"; do
+    commit="${path##*/}"
+    venv="${VENVS_ROOT}/${commit}"
+    if [[ "$(readlink -f "$venv" 2>/dev/null || true)" == "$current_venv" && -n "$current_venv" ]]; then
+      say "PRUNE_SKIPPED_CURRENT_VENV ${venv}"
+      continue
+    fi
+    if deploy_activity "$path" "$venv"; then
+      say "PRUNE_SKIPPED_IN_USE ${path}"
+      continue
+    fi
+    rm -rf --one-file-system -- "$path" 2>/dev/null || true
+    if [[ -d "$venv" && ! -L "$venv" ]]; then
+      rm -rf --one-file-system -- "$venv" 2>/dev/null || true
+    fi
+    if [[ -e "$path" ]]; then
+      say "PRUNE_FAILED ${path}"
+    else
+      say "PRUNED ${path}"
+    fi
+  done
+  return 0
+}
+
+# Free megabytes on the filesystem that holds the releases, or empty.
+free_mb() {
+  df -Pm "$RELEASES_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }'
+}
+
 # Book a pre-cutover interruption. Returns 1 when the commit is now failed.
 record_interruption() {
   local target="$1" attempts
@@ -323,6 +381,7 @@ main() {
     say "SKIP_ALREADY_RUNNING"
     return 0
   fi
+  prune_old_releases
 
   # Bounded: the unit has no timeout (so a deploy is never killed midway), and a
   # hung fetch would otherwise hold the lock and block every later run.
@@ -406,6 +465,16 @@ main() {
     return 0
   fi
 
+  local free
+  free="$(free_mb)"
+  if [[ -n "$free" ]] && (( free < MIN_FREE_MB )); then
+    say "BLOCKED_LOW_DISK free_mb=${free} min_mb=${MIN_FREE_MB} target=${target}"
+    drain_off
+    notify_once low-disk "$target" CRITICAL "Deploy bloqueado: poco disco" \
+      "Quedan ${free} MB libres (mínimo ${MIN_FREE_MB}); no se despliega ${target:0:7}. Liberar espacio en el VPS."
+    return 0
+  fi
+
   say "DEPLOY_START ${current} -> ${target}"
   local output rc code outcome inflight="${STATE_DIR}/inflight-${target}"
   # Survives this process: if the whole unit is killed (OOM), the next run
@@ -450,6 +519,7 @@ main() {
     deployed)
       drain_off
       notify WARNING "Deploy completado" "Versión ${target:0:7} desplegada y verificada (3 ciclos)."
+      prune_old_releases
       ;;
     retry)
       # Keep entries paused while retrying, but never hold trading for a

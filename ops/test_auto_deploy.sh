@@ -292,4 +292,38 @@ out="$(run)"
 [[ -d "$TMP/venvs/$BASE" ]] || fail "A24 a finished venv without leftovers is kept"
 pass "A24 older leftovers and half-renamed venvs are swept"
 
+# A25 old releases and their venvs are pruned; the current one and the two
+# newest others are kept for rollback, and in-use releases are never touched.
+for i in 1 2 3 4 5; do
+  mkdir -p "$TMP/releases/rel$i" "$TMP/venvs/rel$i"
+  touch -d "2026-12-0${i}T00:00:00Z" "$TMP/releases/rel$i"
+done
+rm -f "$TMP/current" && ln -s "$TMP/releases/rel1" "$TMP/current"
+printf '%s\n' "$(sed -n '1p' "$TMP/release/.release-commit")" > "$TMP/releases/rel1/.release-commit"
+mkdir -p "$TMP/releases/rel1/trading" && printf '{"positions": []}\n' > "$TMP/releases/rel1/trading/state.json"
+mkdir -p "$TMP/proc/5151"
+printf 'python3\0%s/releases/rel2/trading/bot.py\0' "$TMP" > "$TMP/proc/5151/cmdline"
+out="$(AUTO_DEPLOY_KEEP_RELEASES=2 run)"
+for keep in rel1 rel5 rel4 rel2; do
+  [[ -d "$TMP/releases/$keep" ]] || fail "A25 $keep must be kept: $out"
+done
+[[ -d "$TMP/venvs/rel1" && -d "$TMP/venvs/rel2" ]] || fail "A25 current and in-use venvs kept"
+[[ ! -e "$TMP/releases/rel3" && ! -e "$TMP/venvs/rel3" ]] || fail "A25 rel3 must be pruned: $out"
+[[ "$out" == *PRUNED*rel3* && "$out" == *PRUNE_SKIPPED_IN_USE*rel2* ]] || fail "A25 log: $out"
+rm -rf "$TMP/proc/5151"
+rm -f "$TMP/current" && ln -s "$TMP/release" "$TMP/current"
+pass "A25 old releases pruned, current, newest two and in-use kept"
+
+# A26 low free disk blocks the deploy and alerts once; nothing is built.
+T19="$(new_commit feature19)"
+before="$(calls)"
+out="$(AUTO_DEPLOY_MIN_FREE_MB=999999999 run)"
+[[ "$out" == *BLOCKED_LOW_DISK* && "$(calls)" == "$before" ]] || fail "A26 low disk: $out"
+AUTO_DEPLOY_MIN_FREE_MB=999999999 run >/dev/null
+[[ "$(notifies 'poco disco')" == 1 ]] || fail "A26 low disk must notify once"
+[[ ! -e "$TMP/drain" ]] || fail "A26 low disk must not hold entries"
+out="$(run)"
+[[ "$out" == *outcome=deployed* ]] || fail "A26 deploys once there is space: $out"
+pass "A26 low disk blocks the deploy without pausing trading"
+
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

@@ -50,6 +50,17 @@ Solo borra si se cumple todo esto:
 - ningún proceso usa esas rutas: no las tiene como directorio actual,
   ejecutable, archivo abierto, memoria mapeada ni argumento.
 
+En cada corrida también borra releases viejas de `/opt/binancebot/releases`
+junto con su venv (mismo nombre de commit en `/opt/binancebot/venvs`). Conserva
+la release activa y las `AUTO_DEPLOY_KEEP_RELEASES` (2) más recientes, para
+poder volver atrás. Nunca borra un `*.building`, el venv activo, un venv sin
+release ni nada que use un proceso. Antes de este cambio no se borraba nada, y
+el 2026-12-03 el disco se llenó (`Errno 28`, F-31).
+
+Antes de desplegar exige `AUTO_DEPLOY_MIN_FREE_MB` (1024 MB) libres en el disco
+de las releases. Si hay menos, no despliega, no pausa entradas y avisa una vez
+por commit como CRITICAL ("Deploy bloqueado: poco disco").
+
 Si un deploy está corriendo, espera a la próxima corrida. Si algo no cuadra,
 no borra nada, no despliega y avisa. Un deploy manual iniciado en el mismo
 instante no toma el lock del automatizador: no lances deploys manuales con el

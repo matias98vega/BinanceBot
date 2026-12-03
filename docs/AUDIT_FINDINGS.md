@@ -62,6 +62,7 @@ Severidad:
 | F-28 | Baja | RESUELTO (mergeado; deploy pendiente) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
 | F-29 | Media | RESUELTO (mergeado; deploy pendiente) | OCO de protección con resultado desconocido fuera de la entrada LONG |
 | F-30 | Media | RESUELTO (mergeado; deploy pendiente) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
+| F-31 | Alta | EN CURSO (código mergeado; falta liberar disco e instalar el automatizador) | El deploy nunca borra releases viejas y llena el disco |
 | S-01 | Estrategia | RESUELTO (aprobado; mergeado, deploy pendiente) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -900,6 +901,29 @@ rechazo explícito 4xx ya no se marca como desconocido. Los reconciliadores de
 parcial y cierre preventivo siguen deteniéndose (sin vender) ante una OCO no
 rastreada y requieren revisión manual; la OCO viva protege las monedas.
 Versión `v1.14-closed-candle-volume`.
+
+
+## F-31 — El deploy nunca borra releases viejas y llena el disco
+
+- **Severidad:** Alta · **Estado:** EN CURSO (código mergeado; falta liberar
+  disco en el VPS e instalar el automatizador)
+- **Archivo:** `ops/auto_deploy.sh`, `ops/deploy_immutable_release.sh`.
+- **Origen:** incidente en producción, 2026-12-03 desde las 15:11.
+
+**Problema.** Cada deploy crea una release en `/opt/binancebot/releases` y un
+venv completo en `/opt/binancebot/venvs`, y ninguno de los dos scripts borra
+las anteriores. Después de varios deploys en el día, el disco se llenó: cada
+ciclo terminó en `Bot error inesperado: [Errno 28] No space left on device` y
+el deploy de v1.14 quedó en `BLOCKED_PRE_CUTOVER`. Las protecciones en el
+exchange (OCO y STOP_MARKET) siguieron activas, pero el bot no podía escribir
+su estado.
+
+**Resolución.** `auto_deploy.sh` borra en cada corrida las releases viejas y su
+venv: conserva la activa y las 2 más recientes, y nunca borra nada en uso ni en
+construcción. Antes de desplegar exige 1 GB libre; si no lo hay, no despliega y
+avisa. Quedan dos pasos manuales en el VPS: liberar disco la primera vez y
+reinstalar la copia root (`sudo bash ops/install_auto_deploy.sh`), porque el
+timer no ejecuta el archivo del repositorio.
 
 ---
 
