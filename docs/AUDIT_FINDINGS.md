@@ -506,4 +506,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-01 | — | [PR #2](https://github.com/matias98vega/BinanceBot/pull/2), [PR #3](https://github.com/matias98vega/BinanceBot/pull/3) | Trabajo de Codex que estaba solo en el VPS, rescatado e integrado |
 | 2026-12-01 | F-12 (mitigación) | [PR #4](https://github.com/matias98vega/BinanceBot/pull/4) | Deploy automático que espera a no tener posiciones abiertas |
 | 2026-12-01 | F-19, F-20 | [PR #5](https://github.com/matias98vega/BinanceBot/pull/5) | Cierres SHORT del ciclo confirmados, SL nativo huérfano cancelado e id de SL preservado |
-| 2026-12-03 | F-03 | PR pendiente | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |
+| 2026-12-03 | F-03 | [PR #6](https://github.com/matias98vega/BinanceBot/pull/6) | Entradas idempotentes por client id y sin reenvío HTTP de órdenes ni transferencias |
