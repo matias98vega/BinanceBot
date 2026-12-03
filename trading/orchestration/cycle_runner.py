@@ -215,7 +215,7 @@ class CycleRunner:
         # ── Revisión blacklist dinámica (cada 6h) ────────────────────────────────
         last_bl_review = state.get('last_bl_review', 0)
         if time.time() - last_bl_review > 21600:  # 6 horas
-            rehabilitated = market.review_dynamic_blacklist()
+            rehabilitated = market.review_dynamic_blacklist(state.get('sl_history_by_symbol'))
             if rehabilitated:
                 self.out(f'✅ Rehabilitados desde blacklist: {", ".join(rehabilitated)}')
             state['last_bl_review'] = int(time.time())
@@ -299,11 +299,12 @@ class CycleRunner:
             utils.save_state(state)
 
         # ── Máximo de posiciones abiertas simultáneas ──────────────────────────────
-        MAX_OPEN_POSITIONS = 3  # con capital ~$50, no diversificar en exceso
+        MAX_OPEN_POSITIONS = config.MAX_OPEN_POSITIONS  # con capital ~$50, no diversificar en exceso
         active_positions = state.get('positions', [])
         if len(active_positions) >= MAX_OPEN_POSITIONS:
             self.out(f'⏸️ Máximo de posiciones abiertas ({MAX_OPEN_POSITIONS}). Esperando cierres.')
-            # No retornar — igual gestionar posiciones existentes
+            # No retornar — igual gestionar posiciones existentes; las entradas se
+            # bloquean más abajo, con el conteo posterior a los cierres (audit S-04).
 
         # ── Contexto de mercado (una sola vez) ───────────────────────────────────
         btc_ctx = market.get_btc_context()
@@ -526,6 +527,12 @@ class CycleRunner:
         market.reset_decision_candidates()
 
         # ── 2a. LONGS ─────────────────────────────────────────────────────────────
+        if len(state.get('positions', [])) >= config.MAX_OPEN_POSITIONS:
+            # Total limit across longs and shorts (audit S-04): counted after this
+            # cycle's closes; open positions keep being managed.
+            skip_new_entries = True
+            self.out(f'⏸️ Límite total de posiciones ({config.MAX_OPEN_POSITIONS}): sin entradas nuevas')
+
         if long_count < max_longs and force != 'short_only' and not skip_new_entries:
             best_long, descarte_long = market.scan_longs(btc_ctx, excluded_symbols=excluded)
             utils.log_analysis('long', best_long, descarte_long)
@@ -598,6 +605,7 @@ class CycleRunner:
             and short_count < max_shorts
             and force != 'long_only'
             and not skip_new_entries
+            and len(state.get('positions', [])) < config.MAX_OPEN_POSITIONS  # S-04, after a new LONG
         ):
             excl_short = {p['symbol'] for p in state['positions']} | cooldowns
             best_short, descarte_short = market.scan_shorts(btc_ctx, excluded_symbols=excl_short)

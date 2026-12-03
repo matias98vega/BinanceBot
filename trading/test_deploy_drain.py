@@ -45,7 +45,7 @@ class DrainStatusTests(unittest.TestCase):
 
 
 class CycleDrainTests(unittest.TestCase):
-    def _run_cycle(self, flag_path, gate_status=None):
+    def _run_cycle(self, flag_path, gate_status=None, positions=None):
         binance = Mock()
         binance.get_usdt_spot.return_value = 100.0
         binance.get_usdt_futures.return_value = 100.0
@@ -59,6 +59,8 @@ class CycleDrainTests(unittest.TestCase):
         }
         if gate_status:
             state['_last_pre_entry_gate'] = {'status': gate_status}
+        if positions:
+            state['positions'] = positions
         runner = cycle_runner.CycleRunner(
             out_fn=Mock(), analytics=Mock(), binance=binance,
             safe_log_open_fn=Mock(), safe_log_close_fn=Mock(),
@@ -95,6 +97,9 @@ class CycleDrainTests(unittest.TestCase):
             stack.enter_context(patch.object(cycle_runner.operational_state, 'cycle_completed'))
             stack.enter_context(patch.object(cycle_runner.operational_state, 'heartbeat'))
             stack.enter_context(patch.object(cycle_runner.bot_state, 'persist_bot_state'))
+            stack.enter_context(patch.object(cycle_runner.longs, 'manage_long', return_value=('hold', 100.0, 0.0)))
+            stack.enter_context(patch.object(cycle_runner.utils, 'get_max_long_positions', return_value=5))
+            stack.enter_context(patch.object(cycle_runner.utils, 'get_max_short_positions', return_value=5))
             stack.enter_context(patch.object(cycle_runner.bot_state, 'load_bot_state', return_value={}))
             runner.run()
         return scan_longs, scan_shorts
@@ -118,6 +123,24 @@ class CycleDrainTests(unittest.TestCase):
             self._run_cycle(flag, gate_status='BLOCKED_ORPHAN_POSITION')
         self.assertEqual(self.transition.call_args.args[:2],
                          ('BLOCKED_RECONCILIATION', 'BLOCKED_ORPHAN_POSITION'))
+
+    def _longs(self, count):
+        return [{'id': f'long_{i}', 'symbol': f'S{i}USDT', 'direction': 'long', 'entry_price': 100.0,
+                 'quantity': 0.1, 'sl': 90.0, 'tp': 120.0, 'oco_order_list_id': '1'}
+                for i in range(count)]
+
+    def test_s04_total_position_limit_blocks_new_entries(self):
+        # S-04 (approved): 3 open positions in total block new LONGs and SHORTs.
+        with tempfile.TemporaryDirectory() as tmp:
+            scan_longs, scan_shorts = self._run_cycle(os.path.join(tmp, 'absent'), positions=self._longs(3))
+        scan_longs.assert_not_called()
+        scan_shorts.assert_not_called()
+
+    def test_s04_below_the_limit_entries_are_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scan_longs, scan_shorts = self._run_cycle(os.path.join(tmp, 'absent'), positions=self._longs(2))
+        scan_longs.assert_called_once()
+        scan_shorts.assert_called_once()
 
     def test_without_drain_entries_are_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
