@@ -296,6 +296,7 @@ VERSION_HISTORY = [
         'fixes': [
             'A lost entry response can no longer open a second position (audit F-03)',
             'Wallet transfers are no longer resent after a timeout',
+            'A partial LONG whose fee is charged in the base asset (BNB) is reconciled and protected instead of locked unprotected (audit F-24)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',

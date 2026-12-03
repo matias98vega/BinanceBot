@@ -48,6 +48,8 @@ class FakeExchangeState:
     transfers: list = field(default_factory=list)
     calls: list = field(default_factory=list)
     queued_errors: dict = field(default_factory=dict)
+    # Symbols whose SELL fee is charged in the base asset (e.g. BNB fees on BNBUSDT).
+    base_asset_sell_fee_symbols: set = field(default_factory=set)
     next_order_id: int = 1000
     next_list_id: int = 500
     next_trade_id: int = 1
