@@ -62,7 +62,8 @@ Severidad:
 | F-28 | Baja | RESUELTO (mergeado; deploy pendiente) | Cierre SHORT con tamaño releído no contabiliza la parte cerrada antes |
 | F-29 | Media | RESUELTO (mergeado; deploy pendiente) | OCO de protección con resultado desconocido fuera de la entrada LONG |
 | F-30 | Media | RESUELTO (mergeado; deploy pendiente) | Los llamadores de la OCO protectora ignoran un resultado desconocido |
-| F-31 | Alta | EN CURSO (código mergeado; falta liberar disco e instalar el automatizador) | El deploy nunca borra releases viejas y llena el disco |
+| F-31 | Alta | RESUELTO (instalado 2026-12-03; limpieza de /var/tmp mergeada, falta reinstalar) | El deploy nunca borra releases viejas y llena el disco |
+| F-32 | Alta | RESUELTO (mergeado; deploy pendiente) | Un ENOSPC deja líneas JSONL cortadas y el audit bloquea los deploys |
 | S-01 | Estrategia | RESUELTO (aprobado; mergeado, deploy pendiente) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -905,8 +906,8 @@ Versión `v1.14-closed-candle-volume`.
 
 ## F-31 — El deploy nunca borra releases viejas y llena el disco
 
-- **Severidad:** Alta · **Estado:** EN CURSO (código mergeado; falta liberar
-  disco en el VPS e instalar el automatizador)
+- **Severidad:** Alta · **Estado:** RESUELTO (instalado 2026-12-03 en `4dbddf4`;
+  la limpieza de `/var/tmp` requiere reinstalar el automatizador)
 - **Archivo:** `ops/auto_deploy.sh`, `ops/deploy_immutable_release.sh`.
 - **Origen:** incidente en producción, 2026-12-03 desde las 15:11.
 
@@ -924,6 +925,50 @@ construcción; una release fallida no cuenta entre las conservadas. Con menos
 de 1 GB libre avisa una vez por día y no despliega ni pausa entradas. Quedan dos pasos manuales en el VPS: liberar disco la primera vez y
 reinstalar la copia root (`sudo bash ops/install_auto_deploy.sh`), porque el
 timer no ejecuta el archivo del repositorio.
+
+**Reparación en el VPS (2026-12-03, aprobada por el operador).** El disco llegó
+al 100 %. Se liberaron ~11 GB y quedó al 50 % (12 GB libres):
+
+- 13 releases y venvs viejos (~3.9 GB); se conservaron `441646f`, `02a5b48`,
+  `31fb65f` y `697bcc6`;
+- 21 carpetas `/var/tmp/binancebot-{immutable-deploy,candidate-validation}-*`
+  (~6.2 GB; ~516 MB por validación), que el deploy tampoco borraba;
+- el journal, reducido a 500 MB (~1.1 GB).
+
+Después se instaló el automatizador (`4dbddf4`), y su primera corrida borró
+`697bcc6`. Ahora también borra los sandboxes de validación y deja solo las 3
+carpetas de deploy más recientes de `/var/tmp` (`AUTO_DEPLOY_KEEP_DEPLOY_TMP`).
+
+
+## F-32 — Un ENOSPC deja líneas JSONL cortadas y bloquea los deploys
+
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado; deploy pendiente)
+- **Archivo:** escritores de `data/history/*.jsonl` (`history.py`,
+  `decision_timeline.py`, `operational_state.py`, `analytics.py`,
+  `capital_ledger.py`, `feature_store.py`, `pre_entry_gate_evidence.py`,
+  `reconcile_existing_positions.py`).
+- **Origen:** incidente F-31, 2026-12-03.
+
+**Problema.** Los escritores hacían `open(path, 'a').write(línea)`. Con el disco
+lleno, la escritura quedaba a mitad y dejaba una línea cortada. Entre 18:11Z y
+18:44Z quedaron 6: `decision_snapshots#74186`, `operational_state#72183` y
+`#72190`, `snapshots#74602`, `timeline#5678` y `#5726`. `audit_data_quality.py`
+las marca como CRITICO, y eso hizo fallar dos veces el deploy de `4dbddf4`
+antes del cutover.
+
+**Reparación de datos (aprobada por el operador).** Se hizo un backup completo
+y las 6 líneas se movieron a cuarentena en
+`data/history/backups/*.pre-enospc-fix-20261203` y
+`*.corrupt-20261203.jsonl`. El audit solo escanea `data/history/*.jsonl` (sin
+subcarpetas), así que la cuarentena debe quedar en `backups/`. Después se
+borraron el marcador `failed-4dbddf4` y sus contadores para reintentar.
+
+**Resolución.** `trading/jsonl_append.py` agrega una línea completa o nada. Toma
+un `flock` exclusivo y, si la escritura falla o queda corta, trunca el archivo
+al tamaño previo. Si el archivo ya termina en una línea cortada, el registro
+nuevo empieza en su propia línea, sin reescribir bytes existentes. Lo usan todos
+los escritores JSONL de `data/history`. No cambia el comportamiento de trading
+ni la `bot_version`.
 
 ---
 

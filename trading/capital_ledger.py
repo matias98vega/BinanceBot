@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Passive append-only ledger for capital movements."""
 import hashlib
+import jsonl_append
 import json
 import logging
 import math
@@ -149,9 +150,7 @@ def _event_exists(path, event_id):
 
 def _append(path, record):
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + '\n')
+        jsonl_append.append_line(path, json.dumps(record, ensure_ascii=False, sort_keys=True))
         return True
     except Exception as exc:
         logging.warning('capital ledger append failed path=%s error=%s', path, exc)

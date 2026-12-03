@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Append-only decision timeline for operational observability."""
 import json
+import jsonl_append
 import logging
 import os
 import sys
@@ -186,8 +187,7 @@ def record_event(
             return record
         os.makedirs(os.path.dirname(path), exist_ok=True)
         _rotate_if_needed(path)
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+        jsonl_append.append_jsonl(path, record)
         return record
     except Exception as exc:
         logging.warning('decision timeline write failed: %s', exc)

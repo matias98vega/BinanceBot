@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Passive append-only feature store for future learning workflows."""
 import json
+import jsonl_append
 import logging
 import math
 import os
@@ -231,9 +232,7 @@ def _record_from_kwargs(kwargs):
 def record_trade_features(features_file=DEFAULT_FEATURES_FILE, **kwargs):
     try:
         record = _record_from_kwargs(kwargs)
-        os.makedirs(os.path.dirname(features_file), exist_ok=True)
-        with open(features_file, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+        jsonl_append.append_jsonl(features_file, record)
         return record
     except Exception as exc:
         logging.warning('feature_store write failed: %s', exc)

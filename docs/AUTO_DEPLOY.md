@@ -58,6 +58,12 @@ entre esas y se borra primero. Nunca borra un `*.building`, el venv activo, un
 venv sin release ni nada que use un proceso. Antes de este cambio no se borraba
 nada, y el 2026-12-03 el disco se llenó (`Errno 28`, F-31).
 
+También borra lo que `deploy_immutable_release.sh` deja en `/var/tmp` después
+de cada intento: todos los `binancebot-candidate-validation-*` (~516 MB cada
+uno) y los `binancebot-immutable-deploy-*`, salvo los
+`AUTO_DEPLOY_KEEP_DEPLOY_TMP` (3) más recientes. No toca nada mientras corre un
+deploy o algún proceso usa esas carpetas.
+
 Si quedan menos de `AUTO_DEPLOY_MIN_FREE_MB` (1024 MB) libres en el disco de
 las releases, avisa una vez por día como CRITICAL ("Poco disco en el VPS"),
 haya o no una versión pendiente. Con poco disco no despliega y tampoco pausa

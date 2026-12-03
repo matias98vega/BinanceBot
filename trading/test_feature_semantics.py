@@ -77,7 +77,7 @@ class StoreAndAuditTests(unittest.TestCase):
         _,c=context();r=feature_store._record_from_kwargs({'trade_id':'new','passive_context':c})
         self.assertEqual(2,r['feature_schema_version']);self.assertEqual(c['capture']['captured_at'],r['preentry_context']['capture']['captured_at'])
     def test_optional_failure_does_not_block(self):
-        with mock.patch('builtins.open',side_effect=OSError('disk')):
+        with mock.patch('jsonl_append.append_line',side_effect=OSError('disk')):
             self.assertIsNone(feature_store.record_trade_features(trade_id='x'))
     def test_redundancy_detected(self):
         rows=[]
