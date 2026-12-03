@@ -16,6 +16,7 @@ import capital_manager
 import bot_state as bot_state_module
 import analytics_engine
 import decision_timeline
+import fee_reconciliation
 import health_alignment
 import futures_reconciliation
 import futures_recovery
@@ -1862,8 +1863,27 @@ def _capital_accounting_payload(metrics=None):
         'observed_equity': summary.get('observed_equity'),
         'spot_untracked_coins_value': summary.get('spot_untracked_coins_value'),
         'spot_bnb_value': summary.get('spot_bnb_value'),
+        'fee_reconciliation': _fee_reconciliation_summary(),
     }
     return payload
+
+
+def _fee_reconciliation_summary():
+    try:
+        return fee_reconciliation.summary()
+    except Exception:
+        return None
+
+
+def _fee_reconciliation_lines(accounting):
+    rec = accounting.get('fee_reconciliation') or {}
+    if not rec.get('reconciled') and not rec.get('skipped'):
+        return ['Conciliado con Binance: sin trades todavia']
+    return [
+        f'Conciliado con Binance: {rec.get("reconciled", 0)} trades (omitidos {rec.get("skipped", 0)})',
+        f'- PnL estimado / real: {_fmt_money_or_unavailable(rec.get("estimated_pnl"))} / {_fmt_money_or_unavailable(rec.get("exchange_pnl"))}',
+        f'- Comisiones reales: {_fmt_money_or_unavailable(rec.get("fees_usdt"))}',
+    ]
 
 
 def _capital_accounting_lines(metrics=None, compact=False, accounting=None):
@@ -1891,6 +1911,7 @@ def _capital_accounting_lines(metrics=None, compact=False, accounting=None):
         f'Flujo externo neto: {_fmt_money_or_unavailable(accounting.get("net_external_flows"))}',
         f'PnL Trading neto: {_fmt_money_or_unavailable(accounting.get("trading_pnl_net"))}',
         f'ROI Trading: {_fmt_pct_or_unavailable(accounting.get("trading_roi_pct"))}',
+        *_fee_reconciliation_lines(accounting),
         f'PnL no realizado inicial: {_fmt_money_or_unavailable(accounting.get("baseline_unrealized_pnl"))}',
         f'PnL no realizado Spot/Futures: {_fmt_money_or_unavailable(accounting.get("current_spot_unrealized_pnl"))} / {_fmt_money_or_unavailable(accounting.get("current_futures_unrealized_pnl"))}',
         f'Observacion actual: {"completa" if accounting.get("observation_complete") else "incompleta"}',

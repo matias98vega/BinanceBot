@@ -12,6 +12,8 @@ import deploy_drain
 import futures_reconciliation
 import futures_residuals
 import feature_registry
+import fee_reconciliation
+import logging
 import entry_spot_recovery
 import longs
 import market
@@ -877,6 +879,15 @@ class CycleRunner:
         # ── Limpieza semanal de polvo ─────────────────────────────────────────────────────
         if not any(is_spot_long_recovery_pending(pos) for pos in state.get('positions', [])):
             self.maybe_clean_dust(state)
+
+        # ── Conciliación de comisiones reales (solo lectura en Binance; no toca el estado) ──
+        if not getattr(config, 'DRY_RUN', False):
+            try:
+                for rec in fee_reconciliation.run(self.binance):
+                    self.out(f"🧾 Conciliado {rec['trade_id']}: {rec['status']} "
+                             f"estimado {rec['estimated_pnl']:+.4f} real {rec.get('exchange_pnl', 0.0):+.4f}")
+            except Exception as e:
+                logging.warning('fee reconciliation skipped: %s', type(e).__name__)
 
         utils.save_state(state)
 

@@ -1,3 +1,10 @@
+# 2026-12-03 — Exchange fee reconciliation
+
+- Audits F-33/F-34: `trading/fee_reconciliation.py` reads the fills of each closed trade from Binance (signed GETs only; up to 3 trades per cycle, at least 10 minutes after the close) and computes the PnL with the real commissions. It appends one line per trade to `data/history/fee_reconciliation.jsonl` and books exchange minus estimated once in the capital ledger (`fee-reconcile:<id>`).
+- Overlapping trades of the same symbol are marked `AMBIGUOUS` and quantity mismatches `MISMATCH`; neither books anything. Network errors are retried the next cycle.
+- trades.jsonl, the trading state and the daily-loss PnL are untouched, so trading decisions do not change and there is no new `bot_version`.
+- The Telegram Capital page shows the reconciled count, estimated vs exchange PnL and the real commissions.
+
 # 2026-12-03 — Spot coins in the Capital page
 
 - Audit F-35: the Telegram Capital page shows "Con monedas Spot (mercado)" under Total and "Monedas fuera de posiciones" under Spot, from the read-only live observation (`spot_untracked_coins_value`). An incomplete observation shows "No disponible", never 0.

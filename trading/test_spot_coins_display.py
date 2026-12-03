@@ -93,5 +93,15 @@ class CapitalPageTests(unittest.TestCase):
         self.assertIn('Monedas fuera de posiciones: No disponible', text)
 
 
+    def test_page_shows_fee_reconciliation(self):
+        import fee_reconciliation
+        with patch.object(fee_reconciliation, 'summary', return_value={
+                'reconciled': 4, 'skipped': 1, 'estimated_pnl': 1.2, 'exchange_pnl': 1.05,
+                'fees_usdt': 0.33, 'delta': -0.15}):
+            text, _ = self._render({'observation_complete': True, 'observed_equity': 30.0})
+        self.assertIn('Conciliado con Binance: 4 trades (omitidos 1)', text)
+        self.assertIn('- PnL estimado / real: 1.20 USDT / 1.05 USDT', text)
+        self.assertIn('- Comisiones reales: 0.33 USDT', text)
+
 if __name__ == '__main__':
     unittest.main()
