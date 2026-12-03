@@ -218,16 +218,22 @@ class CycleRunner:
                 self.out(f'âœ… Rehabilitados desde blacklist: {", ".join(rehabilitated)}')
             state['last_bl_review'] = int(time.time())
 
+        risk_paused = False
         # â”€â”€ Pausa global â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         if state.get('status') == 'paused':
             self.out(f'â¸ï¸ Bot pausado (lÃ­mite diario). PnL hoy: {state.get("daily_pnl_usdt", 0):+.4f} USDT')
             operational_state.transition("PAUSED_RISK", state.get("pause_reason") or "RISK_PAUSE", cycle_id=cycle_id, expected_until=state.get("pause_until"), blocking_new_entries=True)
-            self.safe_persist_bot_state(state, system_health='WARNING')
-            utils.save_state(state)
-            return
+            if not state.get('positions'):
+                self.safe_persist_bot_state(state, system_health='WARNING')
+                utils.save_state(state)
+                return
+            # Open positions are still managed during a risk pause (audit F-04):
+            # exits, trailing and preventive closes run; entries and rebalance don't.
+            risk_paused = True
 
         # â”€â”€ Circuit breaker: pausa 24h si â‰¥4 SLs consecutivos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        if state.get('consec_sl', 0) >= 4:
+        # Unreachable during an active pause before F-04; keep it that way.
+        if not risk_paused and state.get('consec_sl', 0) >= 4:
             pause_started_at = int(time.time())
             pause_until = pause_started_at + 86400
             state['status'] = 'paused'
@@ -259,19 +265,29 @@ class CycleRunner:
             except Exception:
                 pass
             operational_state.transition("PAUSED_RISK", state.get("pause_reason") or "RISK_PAUSE", cycle_id=cycle_id, expected_until=state.get("pause_until"), blocking_new_entries=True)
-            self.safe_persist_bot_state(state, system_health='WARNING')
-            utils.save_state(state)
-            return
+            if not state.get('positions'):
+                self.safe_persist_bot_state(state, system_health='WARNING')
+                utils.save_state(state)
+                return
+            # Open positions are still managed during a risk pause (audit F-04):
+            # exits, trailing and preventive closes run; entries and rebalance don't.
+            risk_paused = True
 
         # â”€â”€ Verificar si pausa por circuit breaker ya expirÃ³ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         pause_until = state.get('pause_until', 0)
-        if pause_until > 0 and int(time.time()) < pause_until:
+        if risk_paused:
+            pass  # already paused this cycle; expiry is only evaluated when not paused (pre-F-04 semantics)
+        elif pause_until > 0 and int(time.time()) < pause_until:
             remaining_h = (pause_until - int(time.time())) / 3600
             self.out(f'â¸ï¸ Bot pausado (circuit breaker). Restan {remaining_h:.1f}h')
             operational_state.transition("PAUSED_RISK", state.get("pause_reason") or "RISK_PAUSE", cycle_id=cycle_id, expected_until=state.get("pause_until"), blocking_new_entries=True)
-            self.safe_persist_bot_state(state, system_health='WARNING')
-            utils.save_state(state)
-            return
+            if not state.get('positions'):
+                self.safe_persist_bot_state(state, system_health='WARNING')
+                utils.save_state(state)
+                return
+            # Open positions are still managed during a risk pause (audit F-04):
+            # exits, trailing and preventive closes run; entries and rebalance don't.
+            risk_paused = True
         elif pause_until > 0 and int(time.time()) >= pause_until:
             # Pausa expirÃ³, reactivar
             state['status'] = 'active'
@@ -289,6 +305,19 @@ class CycleRunner:
 
         # â”€â”€ Contexto de mercado (una sola vez) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         btc_ctx = market.get_btc_context()
+        # A failed BTC read returns placeholder 'neutral' values; never trade or
+        # rebalance on them (audit F-08). Open positions are still managed.
+        btc_unavailable = bool(btc_ctx.get('error'))
+        if btc_unavailable:
+            self.out(f'Contexto BTC no disponible ({btc_ctx.get("error")}); sin entradas ni rebalance este ciclo')
+            try:
+                decision_timeline.record_event(
+                    'btc_context_unavailable', 'BTC context unavailable; entries and rebalance skipped',
+                    category='MARKET', level='WARNING', cycle_id=cycle_id,
+                    details={'error': str(btc_ctx.get('error'))[:200]},
+                )
+            except Exception:
+                pass
         trend   = btc_ctx['trend']
         chg4h   = btc_ctx['change_4h']
         force   = btc_ctx.get('force_mode')
@@ -309,10 +338,11 @@ class CycleRunner:
             self.out(f'âš¡ Modo forzado: {force}')
 
         # â”€â”€ Rebalanceo de capital segÃºn contexto â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        rb_ok, rb_msg = rebalance.rebalance(state, btc_ctx)
-        if rb_ok:
-            self.out(rb_msg)
-            utils.send_alert(utils.format_rebalance_alert(rb_msg))
+        if not risk_paused and not btc_unavailable:
+            rb_ok, rb_msg = rebalance.rebalance(state, btc_ctx)
+            if rb_ok:
+                self.out(rb_msg)
+                utils.send_alert(utils.format_rebalance_alert(rb_msg))
 
         # â”€â”€ 1. GESTIONAR posiciones activas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         # â”€â”€ 1a. Cierre preventivo por momentum extremo de BTC â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -397,7 +427,7 @@ class CycleRunner:
 
         state['positions'] = positions_to_keep
 
-        if state.get('status') == 'paused':
+        if risk_paused or state.get('status') == 'paused':
             operational_state.transition("PAUSED_RISK", state.get("pause_reason") or "RISK_PAUSE", cycle_id=cycle_id, expected_until=state.get("pause_until"), blocking_new_entries=True)
             self.safe_persist_bot_state(state, btc_ctx=btc_ctx, system_health='WARNING')
             utils.save_state(state)
@@ -474,6 +504,9 @@ class CycleRunner:
         # Deploy pendiente: no abrir posiciones nuevas para que el bot quede sin
         # exposición y el deploy automático pueda avanzar. Las posiciones abiertas
         # se siguen gestionando normalmente.
+        if btc_unavailable:
+            skip_new_entries = True
+
         drain = deploy_drain.drain_status()
         if drain['active']:
             skip_new_entries = True
@@ -517,6 +550,9 @@ class CycleRunner:
                 pre_entry_gate_observability.record_entry_outcome(gate_result, pos, cycle_id=cycle_id)
                 if pos:
                     state['positions'].append(pos)
+                    # Persist the new position right away (audit F-05): a later
+                    # error in this cycle must not lose track of real exposure.
+                    utils.save_state(state)
                     self.safe_log_open(pos, best_long, btc_ctx, spot_total_capital)
                     self.out(msg)
                     if pos.get('protection_warning'):
@@ -587,6 +623,9 @@ class CycleRunner:
                 pre_entry_gate_observability.record_entry_outcome(gate_result, pos, cycle_id=cycle_id)
                 if pos:
                     state['positions'].append(pos)
+                    # Persist the new position right away (audit F-05): a later
+                    # error in this cycle must not lose track of real exposure.
+                    utils.save_state(state)
                     self.safe_log_open(pos, best_short, btc_ctx, fut_free)
                     self.out(msg)
                     utils.send_alert(utils.format_trade_open_alert(pos, best_short, btc_ctx.get('trend')))

@@ -101,7 +101,7 @@ def _run():
                             sym,
                             'LONG',
                             f'Guardian LONG close skipped for {sym}: {close_status}',
-                            level='CRITICAL' if close_status == 'failed' else 'WARNING',
+                            level='CRITICAL' if close_status in ('failed', 'balance_unknown') else 'WARNING',
                             details={'price': price, 'sl': sl, 'status': close_status},
                             related_trade_id=pos.get('id'),
                         )
@@ -281,11 +281,23 @@ def _sellable_spot_qty(symbol, qty, price_now):
             return 0.0, free_balance
         return qty_sell, free_balance
     except Exception:
-        return 0.0, 0.0
+        # Unknown is not zero: a failed read must never look like "already
+        # closed", which would drop a live position (audit F-07).
+        return 0.0, None
 
 
 def _close_spot_market(symbol, qty, price_now):
     qty_sell, free_balance = _sellable_spot_qty(symbol, qty, price_now)
+    if free_balance is None:
+        decision_timeline.record_guardian_event(
+            'guardian_spot_balance_unknown',
+            symbol,
+            'LONG',
+            'Guardian spot sell skipped: balance or filters could not be read',
+            level='CRITICAL',
+            details={'requested_qty': qty, 'price': price_now},
+        )
+        return 'balance_unknown', 0.0
     if qty_sell <= 0:
         decision_timeline.record_guardian_event(
             'guardian_spot_skip',
@@ -301,7 +313,21 @@ def _close_spot_market(symbol, qty, price_now):
         'quantity': format_decimal_quantity(qty_sell),
     }
     try:
-        BINANCE.spot_signed('POST', '/api/v3/order', params)
+        response = BINANCE.spot_signed('POST', '/api/v3/order', params)
+        try:
+            executed = float((response or {}).get('executedQty'))
+        except (TypeError, ValueError, AttributeError):
+            executed = qty_sell
+        if executed <= 0:
+            decision_timeline.record_guardian_event(
+                'guardian_spot_sell_not_executed',
+                symbol,
+                'LONG',
+                f'Guardian spot sell accepted but nothing executed for {symbol}',
+                level='CRITICAL',
+                details={'params': params, 'status': (response or {}).get('status')},
+            )
+            return 'failed', 0.0
         decision_timeline.record_guardian_event(
             'guardian_spot_sell',
             symbol,
@@ -310,13 +336,13 @@ def _close_spot_market(symbol, qty, price_now):
             level='WARNING',
             details=params,
         )
-        return 'closed', qty_sell
+        return 'closed', min(executed, qty_sell)
     except Exception as e:
         details = {}
         if hasattr(e, 'code'):
             details = utils.log_binance_http_error('guardian spot market sell', symbol, 'SELL', 'MARKET', params, e)
         _, free_retry = _sellable_spot_qty(symbol, qty, price_now)
-        if details.get('code') == -2010 and free_retry <= 0:
+        if details.get('code') == -2010 and free_retry is not None and free_retry <= 0:
             decision_timeline.record_guardian_event(
                 'guardian_spot_already_closed',
                 symbol,
@@ -327,7 +353,7 @@ def _close_spot_market(symbol, qty, price_now):
             )
             return 'already_closed', 0.0
         reason = details.get('msg') or str(e)
-        if free_retry > 0:
+        if free_retry is None or free_retry > 0:
             decision_timeline.record_guardian_event(
                 'guardian_spot_sell_failed',
                 symbol,
@@ -338,7 +364,8 @@ def _close_spot_market(symbol, qty, price_now):
             )
             utils.send_alert(
                 f'🚨 Guardian no pudo cerrar LARGO {symbol}: {reason}. '
-                f'Balance real disponible={free_retry:.8f}. Intervencion manual urgente.'
+                f'Balance real disponible={"desconocido" if free_retry is None else f"{free_retry:.8f}"}. '
+                'Intervencion manual urgente.'
             )
         return 'failed', 0.0
 

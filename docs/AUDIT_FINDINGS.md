@@ -35,11 +35,11 @@ Severidad:
 | F-01 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT crashea al imprimir la alerta de SL |
 | F-02 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
 | F-03 | Crítica | RESUELTO (PR pendiente de merge) | Órdenes MARKET de entrada pueden duplicarse ante timeout |
-| F-04 | Alta | ABIERTO | En pausa, el ciclo no gestiona posiciones abiertas |
-| F-05 | Alta | ABIERTO | Una posición recién abierta puede no guardarse en `state.json` |
-| F-06 | Alta | ABIERTO | `save_state` no es atómico |
-| F-07 | Alta | ABIERTO | Guardian LONG borra la posición si falla la lectura de balance/filtros |
-| F-08 | Alta | ABIERTO | Fallo de contexto BTC opera como `neutral` (fail-open) |
+| F-04 | Alta | RESUELTO (PR pendiente de merge) | En pausa, el ciclo no gestiona posiciones abiertas |
+| F-05 | Alta | RESUELTO (PR pendiente de merge) | Una posición recién abierta puede no guardarse en `state.json` |
+| F-06 | Alta | RESUELTO (PR pendiente de merge) | `save_state` no es atómico |
+| F-07 | Alta | RESUELTO (PR pendiente de merge) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
+| F-08 | Alta | RESUELTO (PR pendiente de merge) | Fallo de contexto BTC opera como `neutral` (fail-open) |
 | F-09 | Media | ABIERTO | Carrera en el lock: un lock vacío se considera stale y se borra |
 | F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
 | F-11 | Media | ABIERTO | Tests que llaman a Binance real |
@@ -202,7 +202,7 @@ segunda posición y el estado solo registra la última.
 
 ## F-04 — En pausa, el ciclo no gestiona posiciones abiertas
 
-- **Severidad:** Alta · **Estado:** ABIERTO · **Requiere autorización** (circuit breakers)
+- **Severidad:** Alta · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivo:** `trading/orchestration/cycle_runner.py:221` y siguientes.
 
 **Problema.** Con `status == 'paused'` (límite diario) o con `pause_until`
@@ -210,12 +210,23 @@ vigente (circuit breaker de 24h), `run()` retorna antes de gestionar posiciones.
 No hay trailing, ni salida por estancamiento, ni cierre preventivo BTC, ni
 registro de cierres TP/SL, ni reconciliación Futures.
 
-**Corrección propuesta.** La pausa solo debe bloquear entradas nuevas, no la
-gestión de posiciones existentes.
+### Resolución
+
+- **Qué:** con posiciones abiertas, una pausa (límite diario o circuit breaker)
+  ya no corta el ciclo antes de gestionarlas. Corren salidas, trailing,
+  parciales y cierres preventivos; no se abren entradas ni se hace rebalance.
+  Sin posiciones, la pausa retorna temprano como antes (no altera el preflight
+  de deploy en pausa).
+- **Cuidado aplicado:** el disparo del circuit breaker y la expiración por
+  tiempo de la pausa siguen evaluándose solo cuando no hay una pausa activa,
+  como antes. Si no, la pausa se re-dispararía cada ciclo o una pausa por
+  pérdida diaria podría levantarse sola.
+- **Prevención:** `trading/test_cycle_risk_paths.py` (4 casos fallaban con el
+  código anterior; 4 verifican los casos borde).
 
 ## F-05 — Una posición recién abierta puede no guardarse
 
-- **Severidad:** Alta · **Estado:** ABIERTO
+- **Severidad:** Alta · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivos:** `trading/orchestration/cycle_runner.py` (apertura → `save_state`
   final en la línea 800), `trading/orchestration/audit_pipeline.py:178`.
 
@@ -225,25 +236,38 @@ en la línea 605, `get_usdt_spot`) pueden lanzar una excepción y la posición
 nunca se persiste. Para LONG con OCO, la auditoría de huérfanos saltea activos
 con `locked > 0`, así que no se recupera.
 
-**Corrección propuesta.** Hacer `save_state` inmediatamente después de cada
-apertura exitosa. Opcionalmente, que la auditoría de huérfanos considere OCOs
-abiertos no registrados.
+### Resolución
+
+- **Qué:** `CycleRunner` guarda el estado inmediatamente después de cada
+  apertura (LONG y SHORT), antes de cualquier otra llamada que pueda fallar.
+- **Prevención:** `trading/test_state_persistence.py` simula un fallo posterior
+  a la apertura y verifica que la posición quede guardada (fallaba con el
+  código anterior).
+- **Pendiente menor:** la auditoría de huérfanos sigue salteando activos con
+  saldo bloqueado (OCO); con el guardado inmediato ese caso deja de ocurrir
+  por esta vía.
 
 ## F-06 — `save_state` no es atómico
 
-- **Severidad:** Alta · **Estado:** ABIERTO
+- **Severidad:** Alta · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivo:** `trading/utils.py:451`.
 
 **Problema.** Abre `state.json` con `'w'` (lo trunca) y escribe encima. Un kill
 (`TimeoutStartSec=120` de systemd) a mitad de la escritura deja el archivo
 corrupto o vacío. `bot_state.json` ya usa `atomic_persistence.atomic_write_text`.
 
-**Corrección propuesta.** Usar `atomic_write_text` (archivo temporal + fsync +
-`os.replace`).
+### Resolución
+
+- **Qué:** `utils.save_state` usa `atomic_persistence.atomic_write_text`
+  (temporal, fsync y `os.replace`, resolviendo el symlink compartido entre
+  releases).
+- **Prevención:** `trading/test_state_persistence.py` verifica que un fallo de
+  escritura deja intacto el estado anterior (fallaba con el código anterior) y
+  que se reemplaza el destino real de un symlink.
 
 ## F-07 — Guardian LONG borra la posición si falla la lectura de balance o filtros
 
-- **Severidad:** Alta · **Estado:** ABIERTO · **Requiere autorización** (Guardian)
+- **Severidad:** Alta · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivo:** `trading/sl_guardian.py`, `_sellable_spot_qty`.
 
 **Problema.** Ante cualquier excepción devuelve `(0.0, 0.0)`.
@@ -251,21 +275,31 @@ corrupto o vacío. `bot_state.json` ya usa `atomic_persistence.atomic_write_text
 Guardian elimina la posición y la contabiliza. Un error de red transitorio hace
 "desaparecer" un LONG abierto.
 
-**Corrección propuesta.** Distinguir "balance desconocido" de "balance cero":
-ante error, devolver un estado `unknown` que conserve la posición. Mismo patrón
-que F-02.
+### Resolución
+
+- **Qué:** un error al leer balance o filtros devuelve "desconocido"
+  (`balance_unknown`, CRITICAL) y la posición se conserva; solo un saldo cero
+  real cuenta como `already_closed`. Además, una venta aceptada que no ejecutó
+  nada ya no cuenta como cierre, y el cierre registra la cantidad realmente
+  ejecutada.
+- **Prevención:** `trading/test_guardian_long_close.py` (5 de 6 casos fallaban
+  con el código anterior).
 
 ## F-08 — Fallo de contexto BTC opera como `neutral`
 
-- **Severidad:** Alta · **Estado:** ABIERTO · **Requiere autorización** (filtros de entrada)
+- **Severidad:** Alta · **Estado:** RESUELTO (PR pendiente de merge)
 - **Archivo:** `trading/market.py:307` (`get_btc_context`).
 
 **Problema.** Ante error devuelve `trend='neutral'`, `change_4h=0` y un campo
 `error` que nadie consulta. Eso habilita ambos lados, desactiva los cierres
 preventivos por momentum y empuja el rebalance hacia 50/50 con datos falsos.
 
-**Corrección propuesta.** Si `btc_ctx` trae `error`, saltear entradas y
-rebalance del ciclo (gestionar posiciones igual) y registrar el motivo.
+### Resolución
+
+- **Qué:** si `get_btc_context` falla, el ciclo registra
+  `btc_context_unavailable` y no abre entradas ni hace rebalance. Las
+  posiciones abiertas se siguen gestionando.
+- **Prevención:** `trading/test_cycle_risk_paths.py`.
 
 ## F-09 — Carrera en el lock
 
@@ -581,3 +615,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-24 | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Parcial LONG con comisión en el activo base: reconciliación correcta en vez de bloqueo sin protección |
 | 2026-12-03 | F-12 (mitigación) | [PR #7](https://github.com/matias98vega/BinanceBot/pull/7) | Vaciado de entradas mientras un deploy espera cero exposición |
 | 2026-12-03 | F-24 (posición) | acción del operador | Cierre autorizado de `long_BNBUSDT_1796142975` (0.017 BNB a 563.49, +0.0646 USDT netos) |
+| 2026-12-03 | F-04, F-05, F-06, F-07, F-08 | PR pendiente | Gestión en pausa, guardado inmediato y atómico, Guardian LONG con saldo desconocido, sin operar sin contexto BTC |
