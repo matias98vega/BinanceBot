@@ -80,7 +80,11 @@ def _lock_info(path):
         return {'status': 'ABSENT', 'pid': None, 'created_at': None}
     try:
         with open(path, encoding='utf-8') as f:
-            data = json.load(f)
+            raw = f.read()
+        if not raw.strip():
+            # The lock file is permanent (audit F-09); empty means no holder.
+            return {'status': 'ABSENT', 'pid': None, 'created_at': None}
+        data = json.loads(raw)
     except Exception:
         return {'status': 'STALE', 'pid': None, 'created_at': None}
 
