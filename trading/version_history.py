@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.16-net-pnl-accounting'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.17-dust-cleaning'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -460,7 +460,7 @@ VERSION_HISTORY = [
         'version': 'v1.16-net-pnl-accounting',
         'label': 'Net PnL accounting',
         'started_at': '2026-12-03T22:11:44Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T22:24:40Z',
         'capabilities': [
             'Trade PnL is net of estimated fees on both notionals (audit F-34)',
             'New LONG positions charge the whole entry quote, including the unsellable remainder, to the managed coins',
@@ -480,6 +480,29 @@ VERSION_HISTORY = [
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'medium',
+    },
+    {
+        'version': 'v1.17-dust-cleaning',
+        'label': 'Weekly dust conversion and historical PnL adjustment',
+        'started_at': '2026-12-03T22:24:40Z',
+        'ended_at': None,
+        'capabilities': [
+            'The weekly Spot dust conversion to BNB runs for real by default (operator-approved 2026-12-03, audit F-35); coins of a tracked LONG position are never converted',
+            'record_historical_pnl_adjustment.py books once, with operator confirmation, the pre-v1.16 trading result missing from the capital ledger (audit F-33)',
+            'New LONG entries stay paused (S-05)',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version and PnL',
+            'The historical adjustment is a single aggregate entry, not per trade',
+            'Fees are still estimated, not read from the exchange fills; Futures funding is not booked',
+            'Strategy, scoring, sizing, leverage and TP/SL levels are unchanged',
+        ],
+        'fixes': [
+            'Spot dust accumulated because the weekly cleaner was disabled by default (audit F-35)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
     },
 ]
 

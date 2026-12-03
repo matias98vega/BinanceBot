@@ -1,3 +1,11 @@
+# 2026-12-03 — Dust cleaning v1.17
+
+- New runtime `v1.17-dust-cleaning`; existing trades retain their opening version.
+- Behavioral capability `dust-cleaning-v1` is anchored to commit `68ac5312b6b1a98bb6383cc8db706b7582c43268`.
+- Operator-approved (2026-12-03): `AUTO_CLEAN_DUST` defaults to `True` and `DUST_CLEAN_DRY_RUN` to `False`. On `DUST_CLEAN_DAY` (Monday) the cycle converts Spot coins worth under 5 USDT to BNB, one asset per hour; USDT, USDC, BNB and the coins of a tracked LONG position are never converted. The `.env` can still disable it (audit F-35, partial).
+- Operator-approved (2026-12-03): `trading/record_historical_pnl_adjustment.py` books once the pre-v1.16 trading result missing from the capital ledger. Read-only by default; `--apply --amount X` writes one `realized_pnl` entry only when the freshly computed difference matches X (audit F-33).
+- New LONG entries stay paused (S-05).
+
 # 2026-12-03 — Net PnL accounting v1.16
 
 - New runtime `v1.16-net-pnl-accounting`; existing trades retain their opening version and their recorded (gross) PnL.

@@ -1,6 +1,6 @@
 # Functional versioning and capability epochs
 
-BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.16-net-pnl-accounting`, which books trade PnL net of fees and records each close in the capital ledger (LONG entries stay paused).
+BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.17-dust-cleaning`, which converts Spot dust to BNB weekly and adds the one-off historical PnL adjustment for the capital ledger (LONG entries stay paused).
 
 ## Taxonomy
 
@@ -61,6 +61,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.14: the volume filter uses the last closed 1h candle (operator-approved S-01); orphans with an unknown protective OCO outcome are tracked for adoption (F-30).
 - v1.15: new LONG entries are paused by operator decision (S-05); the best would-be LONG candidate is recorded as rejected when the cycle scans LONGs.
 - v1.16: trade PnL is net of estimated fees and the LONG entry cost includes the unsellable remainder (audit F-34); each close is booked in the capital ledger (F-33).
+- v1.17: the weekly Spot dust conversion runs for real by default, skipping tracked LONG coins (F-35); a one-off script books the pre-v1.16 trading result in the ledger with operator confirmation (F-33).
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 
