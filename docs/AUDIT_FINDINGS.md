@@ -32,17 +32,17 @@ Severidad:
 
 | ID | Severidad | Estado | Tema |
 |---|---|---|---|
-| F-01 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT crashea al imprimir la alerta de SL |
-| F-02 | Crítica | RESUELTO (mergeado; deploy pendiente) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
-| F-03 | Crítica | RESUELTO (mergeado; deploy pendiente) | Órdenes MARKET de entrada pueden duplicarse ante timeout |
-| F-04 | Alta | RESUELTO (mergeado; deploy pendiente) | En pausa, el ciclo no gestiona posiciones abiertas |
-| F-05 | Alta | RESUELTO (mergeado; deploy pendiente) | Una posición recién abierta puede no guardarse en `state.json` |
-| F-06 | Alta | RESUELTO (mergeado; deploy pendiente) | `save_state` no es atómico |
-| F-07 | Alta | RESUELTO (mergeado; deploy pendiente) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
-| F-08 | Alta | RESUELTO (mergeado; deploy pendiente) | Fallo de contexto BTC opera como `neutral` (fail-open) |
-| F-09 | Media | RESUELTO (mergeado; deploy pendiente) | Carrera en el lock: un lock vacío se considera stale y se borra |
+| F-01 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | Guardian SHORT crashea al imprimir la alerta de SL |
+| F-02 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | Guardian SHORT da por cerrada una posición cuyo cierre falló |
+| F-03 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | Órdenes MARKET de entrada pueden duplicarse ante timeout |
+| F-04 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | En pausa, el ciclo no gestiona posiciones abiertas |
+| F-05 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Una posición recién abierta puede no guardarse en `state.json` |
+| F-06 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | `save_state` no es atómico |
+| F-07 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Guardian LONG borra la posición si falla la lectura de balance/filtros |
+| F-08 | Alta | RESUELTO (desplegado 2026-12-03, `2077d25`) | Fallo de contexto BTC opera como `neutral` (fail-open) |
+| F-09 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Carrera en el lock: un lock vacío se considera stale y se borra |
 | F-10 | Media | ABIERTO | Auto-blacklist "3 SL en 5 días" no persiste |
-| F-11 | Media | RESUELTO (mergeado; deploy pendiente) | Tests que llaman a Binance real |
+| F-11 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Tests que llaman a Binance real |
 | F-12 | Media | MITIGADO | Gate de deploy acoplado a la transición v1.5→v1.7 y a hashes fijos |
 | F-13 | Baja | ABIERTO | Tests dependientes del orden de importación y con `sleep` reales |
 | F-14 | Baja | ABIERTO | Guardian: contadores de riesgo inconsistentes con el ciclo |
@@ -50,13 +50,15 @@ Severidad:
 | F-16 | Baja | ABIERTO | Deriva documental de versiones |
 | F-17 | Baja | ABIERTO | Comentarios con encoding deteriorado (mojibake) |
 | F-18 | Baja | ABIERTO | `blacklist_dynamic.json` versionado y con escritura no atómica |
-| F-19 | Crítica | RESUELTO (mergeado; deploy pendiente) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
-| F-20 | Media | RESUELTO (mergeado; deploy pendiente) | Un error transitorio borra `sl_order_id` del estado |
+| F-19 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló |
+| F-20 | Media | RESUELTO (desplegado 2026-12-03, `2077d25`) | Un error transitorio borra `sl_order_id` del estado |
 | F-21 | Baja | ABIERTO | Guardian repite alertas mientras un cierre sigue fallando |
 | F-22 | Baja | ABIERTO | Reintento de cierre SHORT no confirmado sin releer el tamaño real |
 | F-23 | Media | ABIERTO | Creación de OCO de protección sin id idempotente |
-| F-24 | Crítica | RESUELTO (mergeado; deploy pendiente) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
+| F-24 | Crítica | RESUELTO (desplegado 2026-12-03, `2077d25`) | Parcial LONG con comisión en el activo base queda trabado y sin protección |
 | F-25 | Baja | ABIERTO | El vaciado previo al deploy no se ve en Telegram ni en BotState |
+| F-26 | Alta | RESUELTO (mergeado; deploy pendiente) | Trailing LONG: si falla la nueva OCO, la posición queda sin SL de exchange ni de software |
+| F-27 | Baja | ABIERTO | Tests que llegan a `residuals` escriben `data/history/residuals_status.json` |
 | S-01 | Estrategia | ABIERTO | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | ABIERTO | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | ABIERTO | Bonus horario inalcanzable |
@@ -66,7 +68,7 @@ Severidad:
 
 ## F-01 — Guardian SHORT crashea al imprimir la alerta de SL
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #1](https://github.com/matias98vega/BinanceBot/pull/1); deploy pendiente)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #1](https://github.com/matias98vega/BinanceBot/pull/1); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/sl_guardian.py:134` (en `143bb1c`)
 
 **Problema.** El mensaje de alerta tenía el emoji 🛡️ escrito como par surrogate
@@ -99,7 +101,7 @@ no hay `sl_order_id`.
 
 ## F-02 — Guardian SHORT da por cerrada una posición cuyo cierre falló
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #1](https://github.com/matias98vega/BinanceBot/pull/1); deploy pendiente)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #1](https://github.com/matias98vega/BinanceBot/pull/1); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/sl_guardian.py`, `_close_fut_market` y su llamador.
 
 **Problema.** Si el POST del MARKET BUY `reduceOnly` fallaba (timeout, error
@@ -149,7 +151,7 @@ posición, se cancelaron las órdenes 111 y 222 y se contabilizaron -9.99 USDT.
 
 ## F-03 — Órdenes MARKET de entrada pueden duplicarse ante timeout
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #6](https://github.com/matias98vega/BinanceBot/pull/6); deploy pendiente)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #6](https://github.com/matias98vega/BinanceBot/pull/6); desplegado 2026-12-03 en `2077d25`)
 - **Archivos:** `trading/utils.py:200` (`_urlopen`), `trading/longs.py:190`,
   `trading/shorts.py:216`.
 
@@ -202,7 +204,7 @@ segunda posición y el estado solo registra la última.
 
 ## F-04 — En pausa, el ciclo no gestiona posiciones abiertas
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/orchestration/cycle_runner.py:221` y siguientes.
 
 **Problema.** Con `status == 'paused'` (límite diario) o con `pause_until`
@@ -231,7 +233,7 @@ registro de cierres TP/SL, ni reconciliación Futures.
 
 ## F-05 — Una posición recién abierta puede no guardarse
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); desplegado 2026-12-03 en `2077d25`)
 - **Archivos:** `trading/orchestration/cycle_runner.py` (apertura → `save_state`
   final en la línea 800), `trading/orchestration/audit_pipeline.py:178`.
 
@@ -254,7 +256,7 @@ con `locked > 0`, así que no se recupera.
 
 ## F-06 — `save_state` no es atómico
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/utils.py:451`.
 
 **Problema.** Abre `state.json` con `'w'` (lo trunca) y escribe encima. Un kill
@@ -274,7 +276,7 @@ corrupto o vacío. `bot_state.json` ya usa `atomic_persistence.atomic_write_text
 
 ## F-07 — Guardian LONG borra la posición si falla la lectura de balance o filtros
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/sl_guardian.py`, `_sellable_spot_qty`.
 
 **Problema.** Ante cualquier excepción devuelve `(0.0, 0.0)`.
@@ -298,7 +300,7 @@ Guardian elimina la posición y la contabiliza. Un error de red transitorio hace
 
 ## F-08 — Fallo de contexto BTC opera como `neutral`
 
-- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); deploy pendiente)
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #9](https://github.com/matias98vega/BinanceBot/pull/9); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/market.py:307` (`get_btc_context`).
 
 **Problema.** Ante error devuelve `trend='neutral'`, `change_4h=0` y un campo
@@ -314,7 +316,7 @@ preventivos por momentum y empuja el rebalance hacia 50/50 con datos falsos.
 
 ## F-09 — Carrera en el lock
 
-- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/utils.py:1114` (`_lock_is_stale`, `_remove_stale_lock`).
 
 **Problema.** Si el archivo de lock está vacío (entre su creación y la escritura
@@ -361,7 +363,7 @@ atómica, ver F-18).
 
 ## F-11 — Tests que llaman a Binance real
 
-- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #10](https://github.com/matias98vega/BinanceBot/pull/10); desplegado 2026-12-03 en `2077d25`)
 - **Archivos:** `trading/test_rebalance.py` (5 tests `test_telegram_*`), rutas
   `telegram_commands._render_page('capital')` →
   `analytics_engine.get_live_capital_accounting_stats` →
@@ -393,6 +395,11 @@ bajo `BINANCEBOT_TEST_MODE`) que haga fallar cualquier conexión saliente.
   `unittest`/`discover`/`pytest`). Ignora a propósito
   `BINANCEBOT_DISABLE_EXTERNAL_NOTIFICATIONS`, que solo silencia alertas.
   Loopback y sockets Unix siguen permitidos.
+- **Ajuste posterior ([PR #11](https://github.com/matias98vega/BinanceBot/pull/11)):**
+  un proxy HTTP(S) en loopback (`HTTPS_PROXY=http://127.0.0.1:…`) tunelizaba
+  hacia el exchange esquivando la excepción de loopback. Ahora el guard borra
+  las variables de proxy y fija `NO_PROXY=*` en procesos de test. En el VPS no
+  hay proxy; se detectó en el contenedor de desarrollo.
 - **Prevención:** `trading/test_offline_guard.py`. La suite completa con
   sockets bloqueados ya no registra intentos de red, y la validación del
   candidato en el deploy deja de esperar backoffs contra Binance.
@@ -479,7 +486,7 @@ está en `.gitignore`) y se escribe con `open('w')` sin reemplazo atómico.
 
 ## F-19 — `manage_short` da por cerrado un SHORT cuyo cierre MARKET falló
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #5](https://github.com/matias98vega/BinanceBot/pull/5); deploy pendiente)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #5](https://github.com/matias98vega/BinanceBot/pull/5); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/shorts.py:553` (`_close_short_market`), llamado desde
   `manage_short` (SL por software y salidas por estancamiento).
 - **Origen:** revisión independiente del PR #1.
@@ -515,7 +522,7 @@ posición y `_cancel_tp` cancela el TP.
 
 ## F-20 — Un error transitorio borra `sl_order_id` del estado
 
-- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #5](https://github.com/matias98vega/BinanceBot/pull/5); deploy pendiente)
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado en [PR #5](https://github.com/matias98vega/BinanceBot/pull/5); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/shorts.py:436` (`manage_short`).
 - **Origen:** revisión independiente del PR #1.
 
@@ -579,7 +586,7 @@ reintentar, con el mismo patrón de `order_idempotency`.
 
 ## F-24 — Parcial LONG con comisión en el activo base queda trabado y sin protección
 
-- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #7](https://github.com/matias98vega/BinanceBot/pull/7); deploy pendiente)
+- **Severidad:** Crítica · **Estado:** RESUELTO (mergeado en [PR #7](https://github.com/matias98vega/BinanceBot/pull/7); desplegado 2026-12-03 en `2077d25`)
 - **Archivo:** `trading/partial_spot_long.py` (`attempt_partial_long_spot`,
   `reconcile_pending_partial_long_spot`).
 - **Origen:** incidente en producción, detectado el 2026-12-03 en el VPS.
@@ -639,6 +646,67 @@ ciclo termina como `IDLE_NO_SIGNAL` y Telegram no explica la pausa.
 **Corrección propuesta.** Reflejarlo en el estado operativo (por ejemplo
 `operational_reason=DEPLOY_DRAIN`) y mostrarlo en Diagnóstico.
 
+## F-26 — Trailing LONG: si falla la nueva OCO, la posición queda sin protección
+
+- **Severidad:** Alta · **Estado:** RESUELTO (mergeado en [PR #11](https://github.com/matias98vega/BinanceBot/pull/11); deploy pendiente)
+- **Archivo:** `trading/longs.py` (`manage_long`, bloque de trailing stop).
+- **Origen:** revisión de F-23, 2026-12-03.
+
+**Problema.** El trailing cancela la OCO y coloca una nueva con el SL subido.
+Si la nueva OCO fallaba, la excepción se tragaba (`except Exception: pass`) y
+`oco_order_list_id` seguía apuntando a la OCO ya cancelada. El Guardian saltea
+los LONG con id de OCO, y `manage_long` veía la lista `ALL_DONE` sin ninguna
+pata `FILLED` y seguía de largo, sin recolocar. Si el precio no volvía a
+disparar el trailing, el LONG quedaba sin SL en el exchange y sin SL de
+software hasta la salida por estancamiento (5 a 12 h).
+
+### Resolución
+
+- **Qué:** una lista OCO terminada (`ALL_DONE`/`REJECT`) sin ninguna pata
+  ejecutada se considera muerta: se borra el id y se recoloca la protección
+  con `_recolocar_oco` (que usa el saldo real y vende si el precio ya está
+  bajo el SL). Si falla el reemplazo del trailing, se envía alerta CRITICAL y
+  se borra el id salvo que el exchange confirme que la OCO anterior sigue
+  `EXECUTING` (por ejemplo, porque la cancelación misma falló); así el
+  Guardian cubre el SL de inmediato.
+- **Versionado:** `v1.10-long-oco-protection-recovery` (capability
+  `long-oco-protection-recovery-v1`). La v1.9 registra F-26 como `known_bug`.
+- **Revisión independiente (`/code-review`):** se corrigieron:
+  - Si la respuesta del POST de la nueva OCO se pierde pero la OCO existe, se
+    la busca en `openOrderList` y se adopta. Antes de recolocar también se
+    adopta una OCO viva del símbolo que no use otra posición.
+  - Si no hay saldo libre pero sí saldo bloqueado (o ilegible), nunca se
+    registra `closed_manual`.
+  - La venta MARKET bajo SL solo se contabiliza si hubo fill (con el precio
+    real). Si no lo hubo, la posición queda abierta y se alerta URGENTE.
+  - Las patas ejecutadas parcialmente antes de cancelar se guardan en
+    `oco_partial_fills`, con evento CRITICAL y alerta URGENTE.
+  - Una lista inexistente (-2011/-2013) se trata como muerta.
+  - La alerta del trailing es CRITICAL, y la de recuperación dice la causa.
+
+  No se aplicó: recolocar con el SL nuevo del trailing en vez del anterior.
+  Es más conservador mantener el SL ya registrado, y cambiarlo es de
+  estrategia.
+- **Prevención:** `trading/test_long_oco_replacement.py`, con 11 casos. Con el
+  código anterior fallan 3 de los 6 originales y los 5 agregados por la
+  revisión.
+- **Estado en producción al corregirlo:** sin LONGs abiertos.
+
+---
+
+## F-27 — Tests que llegan a `residuals` escriben datos reales
+
+- **Severidad:** Baja · **Estado:** ABIERTO
+- **Archivo:** `trading/residuals.py` (`_status_path`).
+- **Origen:** verificación de F-26, 2026-12-03.
+
+**Problema.** Un test que pasa por `residuals.handle_unprotectable_residual`
+sin mockearlo escribe `data/history/residuals_status.json` del checkout donde
+corre. Si corre en el VPS sobre `/opt/binancebot/current`, puede escribir los
+datos reales. El guard de escrituras para tests (analytics y estado
+operativo) no cubre este archivo. Detectado porque un test nuevo lo creó en
+el contenedor de desarrollo (se borró y el test ahora lo mockea).
+
 ---
 
 ## Observaciones de estrategia
@@ -671,3 +739,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-24 (posición) | acción del operador | Cierre autorizado de `long_BNBUSDT_1796142975` (0.017 BNB a 563.49, +0.0646 USDT netos) |
 | 2026-12-03 | F-04, F-05, F-06, F-07, F-08 | [PR #9](https://github.com/matias98vega/BinanceBot/pull/9) | Gestión en pausa, guardado inmediato y atómico, Guardian LONG con saldo desconocido, sin operar sin contexto BTC |
 | 2026-12-03 | F-09, F-11 | [PR #10](https://github.com/matias98vega/BinanceBot/pull/10) | Lock de proceso permanente (sin carrera bot/Guardian) y tests sin acceso a Binance real |
+| 2026-12-03 | F-26, F-11 (proxy) | [PR #11](https://github.com/matias98vega/BinanceBot/pull/11) | LONG re-protegido si su OCO termina sin ejecutarse, y guard offline sin túnel por proxy local |

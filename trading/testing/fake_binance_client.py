@@ -302,7 +302,19 @@ class FakeBinanceClient:
                     return deepcopy(order)
             # Same contract as Binance: an unknown client id is -2013.
             raise FakeBinanceError('Order does not exist.', -2013)
-        if (method, path) == ('GET', '/api/v3/orderList'): return deepcopy(self.state.order_lists[int(params['orderListId'])])
+        if (method, path) == ('GET', '/api/v3/orderList'):
+            list_id = int(params['orderListId'])
+            if list_id not in self.state.order_lists:
+                raise FakeBinanceError('Order list does not exist.', -2013)
+            return deepcopy(self.state.order_lists[list_id])
+        if (method, path) == ('GET', '/api/v3/openOrderList'):
+            rows = []
+            for group in self.state.order_lists.values():
+                if group['listOrderStatus'] == 'EXECUTING':
+                    row = deepcopy(group)
+                    row['symbol'] = self.state.orders[group['orders'][0]['orderId']]['symbol']
+                    rows.append(row)
+            return rows
         if (method, path) == ('GET', '/api/v3/openOrders'):
             return [deepcopy(o) for o in self.state.orders.values() if o['status'] in ('NEW', 'PARTIALLY_FILLED') and (not params.get('symbol') or o['symbol'] == params['symbol'])]
         if (method, path) == ('GET', '/api/v3/myTrades'):

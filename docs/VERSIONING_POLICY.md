@@ -1,6 +1,6 @@
 # Functional versioning and capability epochs
 
-BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.9-idempotent-entry-orders`, a behavioral order-execution safety release.
+BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.10-long-oco-protection-recovery`, a behavioral LONG protection-recovery release.
 
 ## Taxonomy
 
@@ -54,6 +54,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.7: all productive Spot LONG order quantities use fixed decimals; partial and OCO recovery remain capped to managed inventory.
 - v1.8: the Guardian SHORT software stop-loss can execute (UTF-8 safe alert) and books a close only after the order is confirmed FILLED; a failed close keeps the position and its TP/SL (audit F-01/F-02). The cycle's SHORT software SL and stale exits use the same confirmed close, closed SHORTs cancel both TP and native SL, and transient lookups no longer erase the native SL id (audit F-19/F-20).
 - v1.9: entry orders are idempotent (per-attempt client order id and lookup before any resend) and the HTTP layer never resends entry orders or transfers (audit F-03).
+- v1.10: a LONG whose OCO ended without a fill (for example after a failed trailing replace) is re-protected, and a failed trailing replace no longer hides the missing OCO from the Guardian (audit F-26).
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 

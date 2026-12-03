@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.9-idempotent-entry-orders'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.10-long-oco-protection-recovery'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -279,7 +279,7 @@ VERSION_HISTORY = [
         'version': 'v1.9-idempotent-entry-orders',
         'label': 'Idempotent entry orders',
         'started_at': '2026-12-03T01:18:50Z',
-        'ended_at': None,
+        'ended_at': '2026-12-03T10:22:21Z',
         'capabilities': [
             'Every LONG/SHORT entry attempt carries its own newClientOrderId',
             'After an ambiguous POST error the order is looked up by client id before any resend',
@@ -292,7 +292,9 @@ VERSION_HISTORY = [
             'An ambiguous earlier attempt is re-checked by client id right before any resend',
             'A SHORT entry is not opened when its leverage cannot be confirmed',
         ],
-        'known_bugs': [],
+        'known_bugs': [
+            'A failed trailing OCO replacement could leave a LONG with no exchange or software stop-loss (audit F-26); also present in earlier versions',
+        ],
         'limitations': [
             'Applies to future entries; historical trades are immutable and keep their opening version',
             'OCO protection creation is not yet idempotent (audit F-23)',
@@ -302,6 +304,27 @@ VERSION_HISTORY = [
             'A lost entry response can no longer open a second position (audit F-03)',
             'Wallet transfers are no longer resent after a timeout',
             'A partial LONG whose fee is charged in the base asset (BNB) is reconciled and protected instead of locked unprotected (audit F-24)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'high',
+    },
+    {
+        'version': 'v1.10-long-oco-protection-recovery',
+        'label': 'LONG OCO protection recovery',
+        'started_at': '2026-12-03T10:22:21Z',
+        'ended_at': None,
+        'capabilities': [
+            'A LONG whose OCO finished without any filled leg drops the dead id and re-places protection',
+            'A failed trailing OCO replacement alerts CRITICAL and keeps the old id only while the exchange reports it EXECUTING',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Applies to future cycles; historical trades are immutable and keep their opening version',
+            'OCO protection creation is not yet idempotent (audit F-23)',
+            'Does not change strategy, scoring, sizing, TP/SL levels or trailing thresholds',
+        ],
+        'fixes': [
+            'A LONG can no longer stay without exchange OCO and without Guardian software SL after a failed trailing replace (audit F-26)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',

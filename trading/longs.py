@@ -397,7 +397,7 @@ def manage_long(pos, state):
             oco_status = BINANCE.spot_signed('GET', '/api/v3/orderList', {'orderListId': int(oco_id)})
             list_status = oco_status.get('listOrderStatus', '')
 
-            if list_status in ('ALL_DONE', 'FILLED'):
+            if list_status in ('ALL_DONE', 'FILLED', 'REJECT'):
                 # Determinar si fue TP o SL
                 for o in oco_status.get('orders', []):
                     order_detail = BINANCE.spot_signed('GET', '/api/v3/order', {
@@ -414,15 +414,25 @@ def manage_long(pos, state):
                             return 'closed_sl', fill_price, pnl
                         else:
                             return 'closed_tp', fill_price, pnl
+                # Audit F-26: the list is finished but no leg filled (cancelled
+                # by a failed trailing replace, manually or by the exchange).
+                # The LONG is unprotected: forget the dead id and re-protect.
+                _record_partial_oco_legs(pos, oco_id, oco_status)
+                _forget_dead_oco(pos, oco_id, list_status)
+                return _reprotect_long(pos, state, 'OCO terminada sin ejecucion')
 
             elif list_status == 'EXECUTING':
                 pass  # normal, sigue activo
         except Exception as e:
-            pass  # si falla la verificación, continuar
+            if order_idempotency._error_code(e) in ORDER_LIST_MISSING_CODES:
+                # The exchange no longer knows this list: it is dead (F-26).
+                _forget_dead_oco(pos, oco_id, 'MISSING')
+                return _reprotect_long(pos, state, 'OCO inexistente en el exchange')
+            # Otherwise the check failed transiently: keep the id, retry next cycle.
 
     # Si no hay OCO válido, intentar recolocar
     if not oco_id:
-        return _recolocar_oco(pos, state)
+        return _reprotect_long(pos, state, 'LONG sin OCO registrada')
 
     price_now = BINANCE.get_spot_price(sym)
 
@@ -477,9 +487,139 @@ def manage_long(pos, state):
                 pos['trail_peak'] = new_peak
                 return 'updated', price_now, 0
             except Exception as e:
-                pass
+                _handle_failed_trailing_replace(pos, sym, oco_id, new_sl, e)
 
     return 'hold', price_now, 0
+
+
+ORDER_LIST_MISSING_CODES = (order_idempotency.ORDER_DOES_NOT_EXIST, -2011)
+
+
+def _oco_list_status(oco_id):
+    """Return the exchange listOrderStatus for an OCO, 'MISSING', or None if unknown."""
+    try:
+        status = BINANCE.spot_signed('GET', '/api/v3/orderList', {'orderListId': int(oco_id)})
+        return str(status.get('listOrderStatus') or '') or None
+    except Exception as error:
+        if order_idempotency._error_code(error) in ORDER_LIST_MISSING_CODES:
+            return 'MISSING'
+        return None
+
+
+def _find_live_oco(sym, state, pos):
+    """Live SELL OCO for ``sym`` not owned by another position, or None.
+
+    Raises when the open order lists cannot be read: the caller must not
+    assume there is none (a lost OCO response may have created one, F-26).
+    """
+    lists = BINANCE.spot_signed('GET', '/api/v3/openOrderList', {}) or []
+    owned = {str(p.get('oco_order_list_id') or '') for p in (state or {}).get('positions', [])
+             if p is not pos}
+    live = [group for group in lists
+            if str(group.get('symbol') or '').upper() == sym.upper()
+            and group.get('listOrderStatus') == 'EXECUTING'
+            and str(group.get('orderListId')) not in owned]
+    return max(live, key=lambda group: int(group.get('orderListId') or 0)) if live else None
+
+
+def _adopt_oco(pos, group, reason):
+    sym = pos.get('symbol')
+    pos['oco_order_list_id'] = str(group.get('orderListId', ''))
+    pos['oco_order_ids'] = [str(o['orderId']) for o in group.get('orders', [])]
+    decision_timeline.record_protection_event(
+        'oco_adopted', sym, 'LONG', f'OCO {pos["oco_order_list_id"]} de {sym} adoptada ({reason})',
+        level='WARNING', details={'oco_order_list_id': pos['oco_order_list_id'], 'reason': reason},
+        related_trade_id=pos.get('id'),
+    )
+
+
+def _reprotect_long(pos, state, reason):
+    """Adopt a live OCO already on the exchange, otherwise re-place one."""
+    try:
+        live = _find_live_oco(pos['symbol'], state, pos)
+    except Exception:
+        live = None  # unknown: _recolocar_oco never books a close while coins are locked
+    if live:
+        _adopt_oco(pos, live, reason)
+        return 'updated', None, 0
+    return _recolocar_oco(pos, state, reason=reason)
+
+
+def _record_partial_oco_legs(pos, oco_id, oco_status):
+    """Surface legs that executed partially before the list ended (F-26 review)."""
+    sym = pos.get('symbol')
+    partial = []
+    for leg in oco_status.get('orders', []):
+        try:
+            detail = BINANCE.spot_signed('GET', '/api/v3/order', {'symbol': sym, 'orderId': leg['orderId']})
+        except Exception:
+            continue
+        if float(detail.get('executedQty') or 0) > 0:
+            partial.append({'orderId': str(detail.get('orderId')), 'type': detail.get('type'),
+                            'status': detail.get('status'), 'executedQty': detail.get('executedQty'),
+                            'cummulativeQuoteQty': detail.get('cummulativeQuoteQty')})
+    if not partial:
+        return
+    pos.setdefault('oco_partial_fills', []).extend(partial)
+    decision_timeline.record_protection_event(
+        'oco_partial_fill_unbooked', sym, 'LONG',
+        f'OCO {oco_id} de {sym} termino con ejecucion parcial no contabilizada',
+        level='CRITICAL', details={'oco_order_list_id': str(oco_id), 'legs': partial},
+        related_trade_id=pos.get('id'),
+    )
+    utils.send_alert(
+        f'\U0001f6a8 URGENTE: OCO de {sym} termino con ejecucion parcial ({partial}). '
+        'Se protege el saldo restante; el PnL de la parte vendida requiere revision manual.'
+    )
+
+
+def _forget_dead_oco(pos, oco_id, list_status):
+    sym = pos.get('symbol')
+    pos['oco_order_list_id'] = ''
+    pos['oco_order_ids'] = []
+    decision_timeline.record_protection_event(
+        'oco_missing', sym, 'LONG',
+        f'OCO {oco_id} de {sym} terminada sin ejecucion ({list_status}); se recoloca la proteccion',
+        level='CRITICAL', details={'oco_order_list_id': str(oco_id), 'list_status': list_status},
+        related_trade_id=pos.get('id'),
+    )
+
+
+def _handle_failed_trailing_replace(pos, sym, oco_id, new_sl, error):
+    """Trailing cancelled the OCO but the replacement failed (audit F-26).
+
+    Keep the old id only while the exchange confirms that OCO is still live
+    (for example the cancel itself failed). Otherwise clear it so the Guardian
+    software SL covers the LONG at once and the next cycle re-places the OCO.
+    """
+    list_status = _oco_list_status(oco_id)
+    still_live = list_status == 'EXECUTING'
+    detail = 'OCO anterior sigue activa'
+    if list_status is None:
+        detail = 'estado de la OCO anterior desconocido; se reverifica el proximo ciclo'
+    elif not still_live:
+        # A lost response may still have created the new OCO: adopt it rather
+        # than leave its coins locked behind an empty id.
+        try:
+            live = _find_live_oco(sym, None, pos)
+        except Exception:
+            live = False
+        if live:
+            _adopt_oco(pos, live, 'respuesta perdida del reemplazo del trailing')
+            detail = 'la nueva OCO existe en el exchange y fue adoptada'
+        elif live is None:
+            _forget_dead_oco(pos, oco_id, list_status)
+            detail = 'LONG sin OCO; el Guardian cubre el SL y el proximo ciclo recoloca'
+        else:
+            detail = 'no se pudieron leer las OCO abiertas; se reverifica el proximo ciclo'
+    decision_timeline.record_protection_event(
+        'trailing_oco_replace_failed', sym, 'LONG',
+        f'Trailing {sym}: fallo la nueva OCO (SL {new_sl}): {error}',
+        level='CRITICAL', details={'old_oco_order_list_id': str(oco_id), 'old_list_status': list_status,
+                                   'new_sl': new_sl, 'error': str(error)},
+        related_trade_id=pos.get('id'),
+    )
+    utils.send_alert(f'\U0001f6a8 URGENTE: trailing {sym}: fallo la nueva OCO con SL {new_sl}. {detail}.')
 
 
 def _cancel_oco(symbol, oco_id):
@@ -526,7 +666,19 @@ def _market_sell(symbol, qty, price=None, filters=None):
         return 0.0, 0.0
 
 
-def _recolocar_oco(pos, state):
+def _spot_locked_asset(symbol):
+    """Locked balance of the base asset, or None when it cannot be read."""
+    try:
+        asset = _asset_from_symbol(symbol)
+        for row in BINANCE.get_spot_account().get('balances', []):
+            if row.get('asset') == asset:
+                return float(row.get('locked') or 0)
+        return 0.0
+    except Exception:
+        return None
+
+
+def _recolocar_oco(pos, state, reason=None):
     """Intenta recolocar OCO si está vacío."""
     if is_spot_long_recovery_pending(pos):
         return 'deferred_recovery_pending', None, 0
@@ -537,10 +689,21 @@ def _recolocar_oco(pos, state):
     price_now = BINANCE.get_spot_price(sym)
 
     if price_now <= sl:
-        # Ya tocó el SL, cerrar en mercado
-        _market_sell(sym, qty, price=price_now)
-        pnl = (price_now - pos['entry_price']) * qty
-        return 'closed_sl', price_now, pnl
+        # Ya tocó el SL, cerrar en mercado; solo se contabiliza si hubo fill.
+        _cum_quote, fill_price = _market_sell(sym, qty, price=price_now)
+        if not fill_price:
+            decision_timeline.record_protection_event(
+                'recovery_sell_failed', sym, 'LONG', f'Venta bajo SL de {sym} sin ejecucion confirmada',
+                level='CRITICAL', details={'price': price_now, 'sl': sl, 'quantity': qty},
+                related_trade_id=pos.get('id'),
+            )
+            utils.send_alert(
+                f'\U0001f6a8 URGENTE: {sym} bajo SL y la venta MARKET no se ejecuto. '
+                'La posicion sigue abierta y sin OCO; se reintenta el proximo ciclo.'
+            )
+            return 'hold', price_now, 0
+        pnl = (fill_price - pos['entry_price']) * qty * (1 - config.BNB_FEE_RATE * 2)
+        return 'closed_sl', fill_price, pnl
 
     try:
         filters = BINANCE.get_spot_filters(sym)
@@ -556,6 +719,16 @@ def _recolocar_oco(pos, state):
             ):
                 pos['quantity'] = real_asset_balance
                 pos['recovery_pending'] = True
+                return 'hold', price_now, 0
+            locked = _spot_locked_asset(sym)
+            if locked is None or locked > 0:
+                # Coins held by an open order (or unknown): never book a close.
+                decision_timeline.record_protection_event(
+                    'recovery_balance_locked', sym, 'LONG',
+                    f'{sym} sin saldo libre pero con saldo bloqueado ({locked}); no se cierra',
+                    level='CRITICAL', details={'locked': locked, 'free': real_asset_balance},
+                    related_trade_id=pos.get('id'),
+                )
                 return 'hold', price_now, 0
             pos['quantity'] = 0.0
             pos['recovery_pending'] = False
@@ -594,7 +767,8 @@ def _recolocar_oco(pos, state):
             'recovery_success', sym, 'LONG', f'OCO recovery successful for {sym}',
             details=oco_params, related_trade_id=pos.get('id'),
         )
-        utils.send_alert(f'⚠️ OCO inicial falló para {sym}, recuperación automática exitosa. Protección restablecida.')
+        cause = reason or 'OCO inicial falló'
+        utils.send_alert(f'⚠️ {sym}: {cause}; recuperación automática exitosa. Protección restablecida.')
         return 'updated', price_now, 0
     except Exception as e:
         reason = str(e)
