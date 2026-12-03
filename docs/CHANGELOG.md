@@ -5,6 +5,8 @@
 - LONG/SHORT entries carry a per-attempt `newClientOrderId`; after a timeout, reset or 5xx the order is looked up by that id before any resend, so a lost response can no longer duplicate a position (audit F-03).
 - The HTTP layer no longer resends Spot BUYs, non-reduceOnly Futures orders, wallet transfers or dust conversion; rate limits, Spot SELL exits, OCO and reduceOnly protection orders and GETs keep retrying.
 - Earlier ambiguous attempts are re-checked by client id right before any resend; a SHORT is not opened when its leverage cannot be confirmed.
+- Partial LONG exits whose fee is charged in the base asset (BNB) are reconciled and protected instead of locked without protection (audit F-24, production incident).
+- New entries pause while an automatic deploy waits for zero exposure (`deploy-entry-drain-v1`), so pending releases no longer wait indefinitely.
 - v1.8 was never deployed on its own: the auto-deploy goes from v1.7 to v1.9 when the bot is flat.
 
 # 2026-12-01 — Guardian SHORT close safety v1.8

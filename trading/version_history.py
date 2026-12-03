@@ -284,6 +284,7 @@ VERSION_HISTORY = [
             'Every LONG/SHORT entry attempt carries its own newClientOrderId',
             'After an ambiguous POST error the order is looked up by client id before any resend',
             'The HTTP layer never resends Spot BUYs, non-reduceOnly Futures orders, transfers or dust conversion',
+            'New entries pause while an automatic deploy waits for zero exposure (fresh drain flag only)',
             'An ambiguous earlier attempt is re-checked by client id right before any resend',
             'A SHORT entry is not opened when its leverage cannot be confirmed',
         ],

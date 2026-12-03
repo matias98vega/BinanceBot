@@ -146,6 +146,16 @@ class CapabilityHistoryTests(unittest.TestCase):
         self.assertEqual('short-cycle-close-confirmation-v1', capability['predecessor'])
         self.assertEqual('05b36c13601fdf31c5254a48951c52e9c9d4af49', capability['introduced_by_commit'])
 
+    def test_deploy_entry_drain_references_behavior_commit(self):
+        capability = next(
+            item for item in capability_history.CAPABILITIES
+            if item['id'] == 'deploy-entry-drain-v1'
+        )
+        self.assertTrue(capability['behavioral'])
+        self.assertTrue(capability['affects_trade_selection'])
+        self.assertEqual(('v1.9-idempotent-entry-orders',), capability['bot_versions'])
+        self.assertEqual('5462f028e1c0a413fb3ebc55f75f61e9879a9a1c', capability['introduced_by_commit'])
+
     def _write_release_metadata(self, directory, *, tamper=False):
         release_commit = '9cb86796645b913c844e1170729a745f482fbb98'
         commits = sorted({str(item.get('introduced_by_commit') or '') for item in capability_history.CAPABILITIES})
