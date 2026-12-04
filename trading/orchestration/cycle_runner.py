@@ -378,15 +378,18 @@ class CycleRunner:
         # ── 1. GESTIONAR posiciones activas ──────────────────────────────────────
         # ── 1a. Cierre preventivo por momentum extremo de BTC ─────────────────────
         close_shorts, close_longs, close_reason = market.check_btc_momentum_close(btc_ctx)
-        sync_preventive_telegram_alert(close_shorts, close_longs, close_reason,
-                                       positions=active_positions,
-                                       change_4h=(btc_ctx or {}).get('change_4h'))
         preventive_deferred_positions = set()
         recovery_deferred_positions = set()
         for pos in active_positions:
             if is_spot_long_recovery_pending(pos):
                 self._reconcile_pending_spot_long(state, pos, cycle_id)
                 recovery_deferred_positions.add(id(pos))
+        # Count only positions the preventive close can act on; without BTC data
+        # (error placeholder reports change_4h=0) never rearm the episode.
+        sync_preventive_telegram_alert(
+            close_shorts, close_longs, close_reason,
+            positions=[p for p in active_positions if id(p) not in recovery_deferred_positions],
+            change_4h=None if btc_unavailable else (btc_ctx or {}).get('change_4h'))
         if close_shorts or close_longs:
             self.out(f'🚨 {close_reason}')
 

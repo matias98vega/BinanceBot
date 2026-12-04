@@ -1195,7 +1195,10 @@ observación y la página muestra "No disponible".
 **Corrección.** El aviso sale solo si hay posiciones abiertas de esa dirección,
 e indica cuántas. Si no hay ninguna, el episodio no se consume. Una dirección se
 re-arma recién cuando BTC se alejó 1,5 puntos del umbral (−2,5 % para LONG,
-+2,5 % para SHORT), y sin dato de BTC no se re-arma. El cierre preventivo en sí
++2,5 % para SHORT). Sin dato de BTC (error de lectura) no se re-arma, y no se
+cuentan las posiciones con recuperación Spot pendiente, que el cierre preventivo
+saltea. Queda registrado (preexistente): el canal openclaw deduplica solo por
+texto idéntico y puede repetir el aviso dentro de un episodio. El cierre preventivo en sí
 no cambia: es solo la notificación, sin nueva `bot_version`.
 
 ---

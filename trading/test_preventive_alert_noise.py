@@ -62,5 +62,20 @@ class PreventiveAlertNoiseTests(unittest.TestCase):
         rearm.assert_called_once_with(SHORT)
 
 
+
+class CallSiteTest(unittest.TestCase):
+    """run() must not rearm on the BTC error placeholder (change_4h=0) and
+    must not count positions the preventive close skips."""
+
+    def test_call_site_guards(self):
+        import inspect
+        src = inspect.getsource(cycle_runner.CycleRunner.run)
+        call = src[src.index('sync_preventive_telegram_alert('):]
+        call = call[:call.index('\n\n') if '\n\n' in call else len(call)]
+        self.assertIn('None if btc_unavailable', call)
+        self.assertIn('recovery_deferred_positions', call)
+        self.assertLess(src.index('recovery_deferred_positions.add'),
+                        src.index('sync_preventive_telegram_alert('))
+
 if __name__ == '__main__':
     unittest.main()
