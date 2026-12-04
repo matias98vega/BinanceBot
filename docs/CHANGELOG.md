@@ -1,3 +1,7 @@
+# 2026-12-04 — Preventive BTC alert noise
+
+- Audit F-36: "cierre preventivo de LONGS/SHORTS" alerts are sent only while a position of that direction is open (with the count), and a direction rearms only after BTC moves 1.5 points back from the close threshold. The preventive close itself is unchanged; no new `bot_version`.
+
 # 2026-12-03 — Fix: deploy rollback of 8086352
 
 - `CycleRunner.run` had local `import logging` statements that made `logging` local to the whole function; the `except` around the new funding sync raised `UnboundLocalError` and the canary rolled back. Local imports removed; an AST test prevents them.

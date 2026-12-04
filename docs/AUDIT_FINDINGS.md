@@ -67,6 +67,7 @@ Severidad:
 | F-33 | Alta | RESUELTO para cierres nuevos; ajuste histórico aprobado (script en v1.17, lo aplica el operador) | El registro de capital nunca recibe el PnL realizado, las comisiones ni el funding |
 | F-34 | Alta | RESUELTO para cierres nuevos (desplegado 2026-12-03 con v1.17, `9ac0b04`); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
 | F-35 | Media | RESUELTO (limpieza de polvo en v1.17; monedas visibles en Telegram, mergeado) | El capital de Telegram ignora las monedas que quedan en Spot |
+| F-36 | Baja | RESUELTO (mergeado) | El aviso de cierre preventivo por BTC se repite y llega aunque no haya posiciones que cerrar |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -1177,6 +1178,28 @@ observación y la página muestra "No disponible".
 
 ---
 
+## F-36 — El aviso de cierre preventivo por BTC se repite y llega sin posiciones
+
+- **Severidad:** Baja · **Estado:** RESUELTO (mergeado)
+- **Archivo:** `trading/orchestration/cycle_runner.py` (`sync_preventive_telegram_alert`).
+- **Origen:** reporte del operador, 2026-12-04: desde hace meses llegan varios
+  "BTC −X % en 4h — cierre preventivo de LONGS" por día (01:00, 15:09 y 17:04
+  el 2026-12-04), con los LONG pausados y ninguno abierto.
+
+**Problema.** El aviso se deduplicaba por episodio, pero tenía dos fallas:
+1. Se enviaba aunque no hubiera ninguna posición de esa dirección para cerrar.
+2. El episodio se re-armaba en el primer ciclo en que BTC volvía por encima del
+   umbral (−4 %). Con BTC oscilando alrededor de ese valor, cada cruce era un
+   aviso nuevo.
+
+**Corrección.** El aviso sale solo si hay posiciones abiertas de esa dirección,
+e indica cuántas. Si no hay ninguna, el episodio no se consume. Una dirección se
+re-arma recién cuando BTC se alejó 1,5 puntos del umbral (−2,5 % para LONG,
++2,5 % para SHORT), y sin dato de BTC no se re-arma. El cierre preventivo en sí
+no cambia: es solo la notificación, sin nueva `bot_version`.
+
+---
+
 ## Observaciones de estrategia
 
 Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
@@ -1245,3 +1268,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-33, F-34 (comisiones reales) | PR | Conciliación de cada trade cerrado con sus ejecuciones en Binance; la diferencia con el estimado se registra en el ledger |
 | 2026-12-03 | F-33 (funding) | PR | El funding de Futures se registra en el ledger de capital una vez por hora |
 | 2026-12-03 | Incidente deploy `8086352` | PR | `UnboundLocalError` de `logging` en `CycleRunner.run` y consulta de funding con inicio futuro; deploy revertido automáticamente |
+| 2026-12-04 | F-36 | PR | Aviso de cierre preventivo por BTC solo con posiciones abiertas y con histéresis de 1,5 puntos |

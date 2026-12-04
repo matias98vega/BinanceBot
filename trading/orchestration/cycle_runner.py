@@ -35,16 +35,43 @@ PREVENTIVE_BTC_FALL_CLOSE_LONGS_EVENT = 'preventive_btc_fall:close_longs'
 LONG_PAUSED_REASON = 'LONG entries paused by operator (audit S-05)'
 
 
-def sync_preventive_telegram_alert(close_shorts, close_longs, message):
-    """Send once per preventive BTC episode and rearm inactive directions."""
-    if close_shorts:
-        utils.send_alert(message, event_key=PREVENTIVE_BTC_RISE_CLOSE_SHORTS_EVENT)
-    else:
-        utils.rearm_telegram_alert_event(PREVENTIVE_BTC_RISE_CLOSE_SHORTS_EVENT)
-    if close_longs:
-        utils.send_alert(message, event_key=PREVENTIVE_BTC_FALL_CLOSE_LONGS_EVENT)
-    else:
-        utils.rearm_telegram_alert_event(PREVENTIVE_BTC_FALL_CLOSE_LONGS_EVENT)
+# A new preventive episode starts only after BTC moved this many points back
+# from the close threshold; hovering around it no longer re-alerts.
+PREVENTIVE_ALERT_REARM_MARGIN_PCT = 1.5
+
+
+def _count_direction(positions, direction):
+    return sum(1 for p in positions or [] if isinstance(p, dict) and p.get('direction') == direction)
+
+
+def sync_preventive_telegram_alert(close_shorts, close_longs, message, positions=None, change_4h=None):
+    """Send once per preventive BTC episode, only when there is something to close.
+
+    ``positions`` (when given) suppresses the alert while no position of that
+    direction is open; the episode is then not consumed, so a later position in
+    the same episode still alerts. ``change_4h`` (when given) rearms a
+    direction only after BTC moved ``PREVENTIVE_ALERT_REARM_MARGIN_PCT`` back
+    from its threshold. Without them the previous behavior applies.
+    """
+    margin = PREVENTIVE_ALERT_REARM_MARGIN_PCT
+    sides = (
+        (close_shorts, 'short', PREVENTIVE_BTC_RISE_CLOSE_SHORTS_EVENT,
+         lambda c: c <= float(config.BTC_MOMENTUM_CLOSE_PCT) - margin),
+        (close_longs, 'long', PREVENTIVE_BTC_FALL_CLOSE_LONGS_EVENT,
+         lambda c: c >= float(config.BTC_MOMENTUM_CLOSE_LONGS) + margin),
+    )
+    for active, direction, event_key, cleared in sides:
+        if active:
+            count = None if positions is None else _count_direction(positions, direction)
+            if count == 0:
+                continue
+            text = message if count is None else f'{message} ({count} abierta{"s" if count != 1 else ""})'
+            utils.send_alert(text, event_key=event_key)
+        elif change_4h is None:
+            if positions is None:  # legacy call: rearm as before
+                utils.rearm_telegram_alert_event(event_key)
+        elif cleared(float(change_4h)):
+            utils.rearm_telegram_alert_event(event_key)
 
 
 def format_cycle_summary(long_count, max_longs, short_count, max_shorts,
@@ -351,7 +378,9 @@ class CycleRunner:
         # ── 1. GESTIONAR posiciones activas ──────────────────────────────────────
         # ── 1a. Cierre preventivo por momentum extremo de BTC ─────────────────────
         close_shorts, close_longs, close_reason = market.check_btc_momentum_close(btc_ctx)
-        sync_preventive_telegram_alert(close_shorts, close_longs, close_reason)
+        sync_preventive_telegram_alert(close_shorts, close_longs, close_reason,
+                                       positions=active_positions,
+                                       change_4h=(btc_ctx or {}).get('change_4h'))
         preventive_deferred_positions = set()
         recovery_deferred_positions = set()
         for pos in active_positions:
