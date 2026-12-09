@@ -168,6 +168,20 @@ def openclaw_already_delivered(event_key, message):
         return False
 
 
+def openclaw_delivered_in_episode(event_key):
+    """True when openclaw already got any message in the active episode."""
+    try:
+        if not event_key:
+            return False
+        state = _read_state()
+        events = state.get('event_conditions') if isinstance(state.get('event_conditions'), dict) else {}
+        current = events.get(_normalize_event_key(event_key))
+        return bool(isinstance(current, dict) and current.get('active') is True
+                    and current.get('openclaw_message'))
+    except Exception:
+        return False
+
+
 def record_openclaw_delivered(event_key, message):
     """Remember that openclaw delivered this message for the active episode."""
     try:

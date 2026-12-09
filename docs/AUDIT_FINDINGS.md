@@ -1197,8 +1197,24 @@ e indica cuántas. Si no hay ninguna, el episodio no se consume. Una dirección 
 re-arma recién cuando BTC se alejó 1,5 puntos del umbral (−2,5 % para LONG,
 +2,5 % para SHORT). Sin dato de BTC (error de lectura) no se re-arma, y no se
 cuentan las posiciones con recuperación Spot pendiente, que el cierre preventivo
-saltea. Queda registrado (preexistente): el canal openclaw deduplica solo por
-texto idéntico y puede repetir el aviso dentro de un episodio. El cierre preventivo en sí
+saltea.
+
+**Ajuste 2026-12-09 (pedido del operador; reemplaza la histéresis de 1,5 puntos).**
+Con lo anterior desplegado, el 2026-12-09 llegaron dos avisos de SHORTS
+(04:09 y 09:39), cada uno con 1 abierta. Sin acceso a los logs del VPS desde
+la sesión, la causa queda sin confirmar: la explicación compatible con el
+código es que el episodio terminó entremedio y abrió un SHORT nuevo. Más allá
+de la causa, el operador pidió un aviso al cerrar y uno al terminar:
+- El episodio termina cuando BTC vuelve dentro de la banda de pausa de
+  entradas (|cambio 4h| < `BTC_MOMENTUM_PAUSE_PCT`, 2 %, en cualquier sentido),
+  y se manda un único "Terminó el cierre preventivo".
+- Mientras el episodio está activo, y una vez que Telegram y openclaw lo
+  recibieron, no se reenvía nada. Mientras openclaw no lo haya recibido,
+  conserva su reintento.
+- Registrado: el inicio del episodio depende de que Telegram entregue. Con
+  Telegram deshabilitado u offline, openclaw repite y no hay aviso de fin.
+  Además, el aviso de fin se envía después de re-armar y no se reintenta si
+  falla. El cierre preventivo en sí
 no cambia: es solo la notificación, sin nueva `bot_version`.
 
 ---
@@ -1272,3 +1288,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | F-33 (funding) | PR | El funding de Futures se registra en el ledger de capital una vez por hora |
 | 2026-12-03 | Incidente deploy `8086352` | PR | `UnboundLocalError` de `logging` en `CycleRunner.run` y consulta de funding con inicio futuro; deploy revertido automáticamente |
 | 2026-12-04 | F-36 | PR | Aviso de cierre preventivo por BTC solo con posiciones abiertas y con histéresis de 1,5 puntos |
+| 2026-12-09 | F-36 (ajuste) | PR | Aviso de cierre preventivo una vez al cerrar y una al terminar (banda de pausa ±2 %); sin repeticiones en openclaw |

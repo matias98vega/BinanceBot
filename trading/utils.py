@@ -828,6 +828,19 @@ def send_alert(msg, event_key=None):
     except Exception:
         pass
 
+def alert_episode_notified(event_key):
+    """True when an active episode already reached Telegram and openclaw.
+
+    Until openclaw has delivered, callers keep calling send_alert: Telegram
+    suppresses the repeat by event key and openclaw gets its retry.
+    """
+    try:
+        from telegram_alerts import openclaw_delivered_in_episode
+        return openclaw_delivered_in_episode(event_key)
+    except Exception:
+        return False
+
+
 def rearm_telegram_alert_event(event_key):
     """Rearm a semantic Telegram alert without affecting trading state."""
     try:
