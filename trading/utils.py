@@ -828,11 +828,15 @@ def send_alert(msg, event_key=None):
     except Exception:
         pass
 
-def alert_episode_active(event_key):
-    """True while a semantic alert episode is active (already notified)."""
+def alert_episode_notified(event_key):
+    """True when an active episode already reached Telegram and openclaw.
+
+    Until openclaw has delivered, callers keep calling send_alert: Telegram
+    suppresses the repeat by event key and openclaw gets its retry.
+    """
     try:
-        from telegram_alerts import is_alert_event_active
-        return is_alert_event_active(event_key)
+        from telegram_alerts import openclaw_delivered_in_episode
+        return openclaw_delivered_in_episode(event_key)
     except Exception:
         return False
 

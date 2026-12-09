@@ -45,9 +45,9 @@ def _count_direction(positions, direction):
     return sum(1 for p in positions or [] if isinstance(p, dict) and p.get('direction') == direction)
 
 
-def _episode_cleared(direction, change_4h):
-    pause = abs(float(config.BTC_MOMENTUM_PAUSE_PCT))
-    return change_4h < pause if direction == 'short' else change_4h > -pause
+def _episode_cleared(change_4h):
+    # Entries pause on both sides while |change_4h| >= the pause threshold.
+    return abs(change_4h) < abs(float(config.BTC_MOMENTUM_PAUSE_PCT))
 
 
 def sync_preventive_telegram_alert(close_shorts, close_longs, message, positions=None, change_4h=None):
@@ -68,14 +68,14 @@ def sync_preventive_telegram_alert(close_shorts, close_longs, message, positions
             count = None if positions is None else _count_direction(positions, direction)
             if count == 0:
                 continue
-            if count is not None and utils.alert_episode_active(event_key):
-                continue  # already notified for this episode
+            if count is not None and utils.alert_episode_notified(event_key):
+                continue  # already notified on every channel for this episode
             text = message if count is None else f'{message} ({count} abierta{"s" if count != 1 else ""})'
             utils.send_alert(text, event_key=event_key)
         elif change_4h is None:
             if positions is None:  # legacy call: rearm as before
                 utils.rearm_telegram_alert_event(event_key)
-        elif _episode_cleared(direction, float(change_4h)) and utils.rearm_telegram_alert_event(event_key):
+        elif _episode_cleared(float(change_4h)) and utils.rearm_telegram_alert_event(event_key):
             utils.send_alert(
                 f'✅ Terminó el cierre preventivo de {_PREVENTIVE_LABEL[direction]}: '
                 f'BTC {float(change_4h):+.1f}% en {config.BTC_MOMENTUM_WINDOW_H}h, '

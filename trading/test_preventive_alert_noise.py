@@ -19,7 +19,7 @@ SHORT = cycle_runner.PREVENTIVE_BTC_RISE_CLOSE_SHORTS_EVENT
 class PreventiveAlertNoiseTests(unittest.TestCase):
     def _sync(self, close_shorts, close_longs, positions, change, active=False, rearmed=False):
         with patch.object(cycle_runner.utils, 'send_alert') as send, \
-             patch.object(cycle_runner.utils, 'alert_episode_active', return_value=active), \
+             patch.object(cycle_runner.utils, 'alert_episode_notified', return_value=active), \
              patch.object(cycle_runner.utils, 'rearm_telegram_alert_event', return_value=rearmed) as rearm:
             cycle_runner.sync_preventive_telegram_alert(
                 close_shorts, close_longs, 'BTC -4.4% en 4h — cierre preventivo de LONGS',
@@ -62,6 +62,10 @@ class PreventiveAlertNoiseTests(unittest.TestCase):
         rearm.assert_any_call(SHORT)
         self.assertTrue(any('SHORTS' in c.args[0] for c in send.call_args_list))
 
+    def test_opposite_extreme_does_not_end_episode(self):
+        _, rearm = self._sync(False, False, [], -3.0)
+        self.assertNotIn(SHORT, [c.args[0] for c in rearm.call_args_list])
+
     def test_missing_btc_data_never_rearms(self):
         send, rearm = self._sync(False, False, [], None)
         rearm.assert_not_called()
@@ -88,6 +92,23 @@ class CallSiteTest(unittest.TestCase):
         self.assertIn('recovery_deferred_positions', call)
         self.assertLess(src.index('recovery_deferred_positions.add'),
                         src.index('sync_preventive_telegram_alert('))
+
+
+class EpisodeStateTests(unittest.TestCase):
+    """openclaw keeps its retry until it delivered once in the episode."""
+
+    def test_notified_requires_openclaw_delivery(self):
+        import tempfile, json, telegram_alerts
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'state.json')
+            with patch.object(telegram_alerts, 'ALERT_STATE_FILE', path):
+                with open(path, 'w') as f:
+                    json.dump({'event_conditions': {LONG: {'active': True}}}, f)
+                self.assertFalse(cycle_runner.utils.alert_episode_notified(LONG))
+                telegram_alerts.record_openclaw_delivered(LONG, 'msg')
+                self.assertTrue(cycle_runner.utils.alert_episode_notified(LONG))
+                telegram_alerts.rearm_alert_event(LONG)
+                self.assertFalse(cycle_runner.utils.alert_episode_notified(LONG))
 
 if __name__ == '__main__':
     unittest.main()
