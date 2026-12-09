@@ -1,3 +1,7 @@
+# 2026-12-09 — Preventive BTC alert: one at the close, one at the end
+
+- Audit F-36 follow-up: an episode now ends when BTC is back inside the entry-pause band (`BTC_MOMENTUM_PAUSE_PCT`) and sends a single "Terminó el cierre preventivo" notice. While an episode is active nothing is resent on any channel (Telegram or openclaw). Notification-only; no new `bot_version`.
+
 # 2026-12-04 — Preventive BTC alert noise
 
 - Audit F-36: "cierre preventivo de LONGS/SHORTS" alerts are sent only while a position of that direction is open (with the count), and a direction rearms only after BTC moves 1.5 points back from the close threshold. The preventive close itself is unchanged; no new `bot_version`.

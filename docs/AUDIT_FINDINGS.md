@@ -1197,8 +1197,18 @@ e indica cuántas. Si no hay ninguna, el episodio no se consume. Una dirección 
 re-arma recién cuando BTC se alejó 1,5 puntos del umbral (−2,5 % para LONG,
 +2,5 % para SHORT). Sin dato de BTC (error de lectura) no se re-arma, y no se
 cuentan las posiciones con recuperación Spot pendiente, que el cierre preventivo
-saltea. Queda registrado (preexistente): el canal openclaw deduplica solo por
-texto idéntico y puede repetir el aviso dentro de un episodio. El cierre preventivo en sí
+saltea.
+
+**Ajuste 2026-12-09 (pedido del operador).** Con lo anterior desplegado, el
+2026-12-09 llegaron dos avisos de SHORTS (04:09 y 09:39). La causa probable es
+que el episodio se re-armó entremedio, aunque falta confirmarlo con los logs.
+El operador pidió un aviso al cerrar y uno al terminar. Ahora el episodio
+termina cuando BTC vuelve dentro de la banda de pausa de entradas
+(|cambio 4h| < `BTC_MOMENTUM_PAUSE_PCT`, 2 %), que es cuando dejan de estar
+bloqueadas las entradas en esa dirección, y en ese momento se manda un único
+"Terminó el cierre preventivo". Mientras el episodio está activo no se envía
+nada por ningún canal, así que también queda resuelta la repetición en
+openclaw. El cierre preventivo en sí
 no cambia: es solo la notificación, sin nueva `bot_version`.
 
 ---

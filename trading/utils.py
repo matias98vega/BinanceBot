@@ -828,6 +828,15 @@ def send_alert(msg, event_key=None):
     except Exception:
         pass
 
+def alert_episode_active(event_key):
+    """True while a semantic alert episode is active (already notified)."""
+    try:
+        from telegram_alerts import is_alert_event_active
+        return is_alert_event_active(event_key)
+    except Exception:
+        return False
+
+
 def rearm_telegram_alert_event(event_key):
     """Rearm a semantic Telegram alert without affecting trading state."""
     try:
