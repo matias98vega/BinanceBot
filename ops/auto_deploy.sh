@@ -26,6 +26,7 @@ WORKTREE="${AUTO_DEPLOY_WORKTREE:-/home/binancebot/BinanceBot}"
 CURRENT_LINK="${AUTO_DEPLOY_CURRENT_LINK:-/opt/binancebot/current}"
 STATE_DIR="${AUTO_DEPLOY_STATE_DIR:-/var/lib/binancebot-auto-deploy}"
 LOCK_FILE="${AUTO_DEPLOY_LOCK_FILE:-/run/binancebot-auto-deploy.lock}"
+ANNOUNCE_MAX_AGE_SECONDS="${AUTO_DEPLOY_ANNOUNCE_MAX_AGE_SECONDS:-86400}"
 BOT_USER="${AUTO_DEPLOY_BOT_USER:-binancebot}"
 DEPLOY_SCRIPT="${AUTO_DEPLOY_DEPLOY_SCRIPT:-${WORKTREE}/ops/deploy_immutable_release.sh}"
 # Read by the bot (trading/deploy_drain.py): while present and fresh, the cycle
@@ -131,6 +132,58 @@ notify_once() {
   if notify "$level" "$title" "$message"; then
     touch "$marker"
   fi
+  return 0
+}
+
+# Final deploy outcomes (completed/failed) must reach the operator even if the
+# send fails, but the next run returns early (up to date / failed commit). The
+# notice is kept in STATE_DIR and retried at the start of every run until it
+# is sent, for at most ANNOUNCE_MAX_AGE_SECONDS.
+announce() {
+  local event="$1" commit="$2" level="$3" title="$4" message="$5"
+  local pending="${STATE_DIR}/announce-${event}-${commit}"
+  [[ -e "${STATE_DIR}/notified-${event}-${commit}" ]] && return 0
+  printf '%s\n%s\n%s\n' "$level" "$title" "$message" > "$pending"
+  notify_once "$event" "$commit" "$level" "$title" "$message"
+  [[ -e "${STATE_DIR}/notified-${event}-${commit}" ]] && rm -f -- "$pending"
+  return 0
+}
+
+flush_announcements() {
+  local pending name event commit level title message now age
+  now="$(date +%s)"
+  for pending in "$STATE_DIR"/announce-*; do
+    [[ -f "$pending" ]] || continue
+    name="${pending##*/announce-}"
+    event="${name%-*}"
+    commit="${name##*-}"
+    age=$(( now - $(stat -c %Y "$pending") ))
+    if (( age > ANNOUNCE_MAX_AGE_SECONDS )); then
+      say "ANNOUNCE_EXPIRED ${event} ${commit}"
+      rm -f -- "$pending"
+      continue
+    fi
+    level="$(sed -n '1p' "$pending")"
+    title="$(sed -n '2p' "$pending")"
+    message="$(sed -n '3p' "$pending")"
+    notify_once "$event" "$commit" "$level" "$title" "$message"
+    [[ -e "${STATE_DIR}/notified-${event}-${commit}" ]] && rm -f -- "$pending"
+  done
+  return 0
+}
+
+# True when every file changed between two commits is documentation (docs/ or
+# a Markdown file). Such a commit is not deployed: the running release would
+# only gain text, and a deploy drains and pauses entries for nothing. Any error
+# (unknown commit, empty diff) answers false so the deploy proceeds as before.
+docs_only_change() {
+  local from="$1" to="$2" files path
+  [[ -n "$from" && -n "$to" ]] || return 1
+  files="$(bot_git diff --name-only "$from" "$to" 2>/dev/null)" || return 1
+  [[ -n "$files" ]] || return 1
+  while IFS= read -r path; do
+    [[ "$path" == docs/* || "$path" == *.md ]] || return 1
+  done <<< "$files"
   return 0
 }
 
@@ -438,6 +491,7 @@ main() {
     say "SKIP_ALREADY_RUNNING"
     return 0
   fi
+  flush_announcements
   prune_old_releases
   prune_deploy_temp
   local disk_low=0
@@ -486,6 +540,12 @@ main() {
   fi
   if [[ "$(bot_git rev-parse HEAD)" != "$target" ]]; then
     say "BLOCKED_HEAD_MISMATCH"
+    drain_off
+    return 0
+  fi
+
+  if docs_only_change "$current" "$target"; then
+    say "SKIP_DOCS_ONLY ${current} -> ${target}"
     drain_off
     return 0
   fi
@@ -576,7 +636,7 @@ main() {
   case "$outcome" in
     deployed)
       drain_off
-      notify WARNING "Deploy completado" "Versión ${target:0:7} desplegada y verificada (3 ciclos)."
+      announce deployed "$target" WARNING "Deploy completado" "Versión ${target:0:7} desplegada y verificada (3 ciclos)."
       prune_old_releases
       prune_deploy_temp
       ;;
@@ -594,7 +654,7 @@ main() {
     *)
       drain_off
       touch "${STATE_DIR}/failed-${target}"
-      notify CRITICAL "Deploy fallido" \
+      announce failed "$target" CRITICAL "Deploy fallido" \
         "Deploy de ${target:0:7} terminó en ${code}. No se reintenta este commit; revisar /var/log/binancebot."
       ;;
   esac
