@@ -413,11 +413,34 @@ T30="$(docs_commit notes docs/NOTES.md)"
 T30b="$(docs_commit readme README.md)"
 out="$(run)"
 [[ "$out" == *SKIP_DOCS_ONLY* && "$(calls)" == "$before" && ! -e "$TMP/drain" ]] || fail "A30 docs-only skipped: $out"
-[[ "$(git -C "$TMP/worktree" rev-parse HEAD)" == "$T30b" ]] || fail "A30 worktree still fast-forwarded"
 positions '[]'
 T30c="$(docs_commit code trading/x.py)"
 out="$(run)"
 [[ "$out" == *outcome=deployed* && "$(calls)" == $((before + 1)) ]] || fail "A30 code commit deploys: $out"
 pass "A30 docs-only commits are not deployed"
+
+# A31 a move into docs/ or a Markdown file outside docs/ and the root is code.
+positions '[]'
+git -C "$TMP/dev" pull -q origin main 2>/dev/null
+git -C "$TMP/dev" mv trading/x.py docs/x.py && git -C "$TMP/dev" commit -q -m move
+git -C "$TMP/dev" push -q origin HEAD:main 2>/dev/null
+set_current "$T30c"
+before="$(calls)"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && "$(calls)" == $((before + 1)) ]] || fail "A31 renamed code deploys: $out"
+set_current "$(git -C "$TMP/dev" rev-parse HEAD)"
+docs_commit prompt trading/prompts/x.md >/dev/null
+out="$(run)"
+[[ "$out" == *outcome=deployed* ]] || fail "A31 runtime Markdown deploys: $out"
+pass "A31 renames into docs/ and runtime Markdown still deploy"
+
+# A32 the same commit deployed again reports its outcome again.
+T32="$(git -C "$TMP/dev" rev-parse HEAD)"
+before="$(notifies 'Deploy completado')"
+set_current "$BASE"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && "$(notifies 'Deploy completado')" == $((before + 1)) ]] || fail "A32 redeploy notice: $out"
+set_current "$T32"
+pass "A32 a redeploy of the same commit is announced again"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

@@ -27,6 +27,7 @@ CURRENT_LINK="${AUTO_DEPLOY_CURRENT_LINK:-/opt/binancebot/current}"
 STATE_DIR="${AUTO_DEPLOY_STATE_DIR:-/var/lib/binancebot-auto-deploy}"
 LOCK_FILE="${AUTO_DEPLOY_LOCK_FILE:-/run/binancebot-auto-deploy.lock}"
 ANNOUNCE_MAX_AGE_SECONDS="${AUTO_DEPLOY_ANNOUNCE_MAX_AGE_SECONDS:-86400}"
+[[ "$ANNOUNCE_MAX_AGE_SECONDS" =~ ^[0-9]+$ ]] || ANNOUNCE_MAX_AGE_SECONDS=86400
 BOT_USER="${AUTO_DEPLOY_BOT_USER:-binancebot}"
 DEPLOY_SCRIPT="${AUTO_DEPLOY_DEPLOY_SCRIPT:-${WORKTREE}/ops/deploy_immutable_release.sh}"
 # Read by the bot (trading/deploy_drain.py): while present and fresh, the cycle
@@ -143,7 +144,8 @@ announce() {
   local event="$1" commit="$2" level="$3" title="$4" message="$5"
   local pending="${STATE_DIR}/announce-${event}-${commit}"
   [[ -e "${STATE_DIR}/notified-${event}-${commit}" ]] && return 0
-  printf '%s\n%s\n%s\n' "$level" "$title" "$message" > "$pending"
+  printf '%s\n%s\n%s\n' "$level" "$title" "$message" > "$pending" 2>/dev/null || \
+    say "ANNOUNCE_PERSIST_FAILED ${event} ${commit}"
   notify_once "$event" "$commit" "$level" "$title" "$message"
   [[ -e "${STATE_DIR}/notified-${event}-${commit}" ]] && rm -f -- "$pending"
   return 0
@@ -165,24 +167,25 @@ flush_announcements() {
     fi
     level="$(sed -n '1p' "$pending")"
     title="$(sed -n '2p' "$pending")"
-    message="$(sed -n '3p' "$pending")"
+    message="$(tail -n +3 "$pending")"
     notify_once "$event" "$commit" "$level" "$title" "$message"
     [[ -e "${STATE_DIR}/notified-${event}-${commit}" ]] && rm -f -- "$pending"
   done
   return 0
 }
 
-# True when every file changed between two commits is documentation (docs/ or
-# a Markdown file). Such a commit is not deployed: the running release would
+# True when every file changed between two commits is documentation: Markdown
+# under docs/ or at the repository root. Such a commit is not deployed: the running release would
 # only gain text, and a deploy drains and pauses entries for nothing. Any error
 # (unknown commit, empty diff) answers false so the deploy proceeds as before.
 docs_only_change() {
   local from="$1" to="$2" files path
   [[ -n "$from" && -n "$to" ]] || return 1
-  files="$(bot_git diff --name-only "$from" "$to" 2>/dev/null)" || return 1
+  # --no-renames: a file moved into docs/ must still count its old path.
+  files="$(bot_git diff --name-only --no-renames "$from" "$to" 2>/dev/null)" || return 1
   [[ -n "$files" ]] || return 1
   while IFS= read -r path; do
-    [[ "$path" == docs/* || "$path" == *.md ]] || return 1
+    [[ "$path" == *.md && ( "$path" == docs/* || "$path" != */* ) ]] || return 1
   done <<< "$files"
   return 0
 }
@@ -521,6 +524,12 @@ main() {
     handle_dead_attempt "$target" "$current" || return 0
   fi
 
+  if docs_only_change "$current" "$target"; then
+    say "SKIP_DOCS_ONLY ${current} -> ${target}"
+    drain_off
+    return 0
+  fi
+
   local branch dirty
   branch="$(bot_git branch --show-current)"
   dirty="$(bot_git status --porcelain)"
@@ -540,12 +549,6 @@ main() {
   fi
   if [[ "$(bot_git rev-parse HEAD)" != "$target" ]]; then
     say "BLOCKED_HEAD_MISMATCH"
-    drain_off
-    return 0
-  fi
-
-  if docs_only_change "$current" "$target"; then
-    say "SKIP_DOCS_ONLY ${current} -> ${target}"
     drain_off
     return 0
   fi
@@ -594,6 +597,10 @@ main() {
   fi
 
   say "DEPLOY_START ${current} -> ${target}"
+  # A new attempt of the same commit (failed marker removed by hand, or a
+  # redeploy after a manual rollback) must report its own outcome.
+  rm -f -- "${STATE_DIR}/notified-deployed-${target}" "${STATE_DIR}/notified-failed-${target}" \
+    "${STATE_DIR}/announce-deployed-${target}" "${STATE_DIR}/announce-failed-${target}"
   local output rc code outcome inflight="${STATE_DIR}/inflight-${target}"
   # Survives this process: if the whole unit is killed (OOM), the next run
   # still books the attempt and knows whether the cutover pause had started.

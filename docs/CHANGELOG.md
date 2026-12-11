@@ -1,6 +1,6 @@
 # 2026-12-11 — Auto-deploy notices and docs-only commits
 
-- `ops/auto_deploy.sh`: "Deploy completado" and "Deploy fallido" are kept pending and retried on every run until sent (up to 24 h), once each. Commits that only change documentation (`docs/` or `*.md`) are not deployed and do not pause entries. Takes effect after the operator reinstalls the root copy (`sudo bash ops/install_auto_deploy.sh`).
+- `ops/auto_deploy.sh`: "Deploy completado" and "Deploy fallido" are kept pending and retried on every run until sent (up to 24 h), once each. Commits that only change Markdown under `docs/` or at the repository root are not deployed and do not pause entries. Takes effect after the operator reinstalls the root copy (`sudo bash ops/install_auto_deploy.sh`).
 - Operations: the one-time historical PnL adjustment (audit F-33) was applied by the operator; accounting is `ALIGNED`.
 
 # 2026-12-11 — Capital observation and fee reconciliation fixes

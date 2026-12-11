@@ -70,14 +70,17 @@ haya o no una versión pendiente. Con poco disco no despliega y tampoco pausa
 entradas mientras espera que se cierren las posiciones.
 
 Si todos los archivos que cambian entre la release activa y `origin/main` son
-documentación (`docs/` o `*.md`), no despliega ni pausa entradas: registra
-`SKIP_DOCS_ONLY` y avanza igual la carpeta de trabajo. El siguiente commit con
+Markdown dentro de `docs/` o en la raíz, no despliega ni pausa entradas:
+registra `SKIP_DOCS_ONLY` y no toca la carpeta de trabajo. Los archivos movidos
+cuentan por su ruta vieja y por la nueva, y cualquier otro archivo (incluido un
+`.md` dentro de `trading/`) despliega como siempre. El siguiente commit con
 código despliega todo junto.
 
 Los avisos finales ("Deploy completado" y "Deploy fallido") quedan pendientes en
 `/var/lib/binancebot-auto-deploy/announce-*` hasta que se envían. Cada corrida
 los reintenta, aunque no haya nada que desplegar, y los descarta pasadas
-`AUTO_DEPLOY_ANNOUNCE_MAX_AGE_SECONDS` (24 h). Cada aviso se envía una sola vez.
+`AUTO_DEPLOY_ANNOUNCE_MAX_AGE_SECONDS` (24 h). Cada aviso se envía una sola vez
+por intento: si se vuelve a desplegar el mismo commit, se avisa de nuevo.
 
 Si un deploy está corriendo, espera a la próxima corrida. Si algo no cuadra,
 no borra nada, no despliega y avisa. Un deploy manual iniciado en el mismo
