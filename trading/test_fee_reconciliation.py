@@ -140,6 +140,41 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual('AMBIGUOUS', rec['status'])
         self.assertNotIn('fee-reconcile:long_SOL_1', self._ledger_refs())
 
+    def test_orphan_trade_of_other_side_does_not_block(self):
+        # prod 2026-12-11: old Spot LONG opens with no close record made every
+        # later Futures SHORT of the symbol AMBIGUOUS.
+        self._trade('long_X_0', 'LONG', 'XUSDT', 1.0, OPEN - timedelta(days=20), None, None)
+        self._trade('short_X_1', 'SHORT', 'XUSDT', 2.0, OPEN, CLOSE, 1.5)
+        fills = [
+            {'time': _ms(OPEN), 'side': 'SELL', 'qty': '2', 'realizedPnl': '0', 'commission': '0.01', 'commissionAsset': 'USDT'},
+            {'time': _ms(CLOSE), 'side': 'BUY', 'qty': '2', 'realizedPnl': '1.6', 'commission': '0.01', 'commissionAsset': 'USDT'},
+        ]
+        rec = self._run(_Client(futures=fills))[0]
+        self.assertEqual('RECONCILED', rec['status'])
+
+    def test_legacy_ambiguous_rows_are_retried_once_and_summary_uses_latest(self):
+        self._trade('long_X_0', 'LONG', 'XUSDT', 1.0, OPEN - timedelta(days=20), None, None)
+        self._trade('short_X_1', 'SHORT', 'XUSDT', 2.0, OPEN, CLOSE, 1.5)
+        with open(self.status, 'w', encoding='utf-8') as f:
+            f.write(json.dumps({'trade_id': 'short_X_1', 'status': 'AMBIGUOUS',
+                                'reason': 'another trade of the symbol overlaps the window'}) + '\n')
+        self.assertEqual(0, fr.summary(self.status)['reconciled'])
+        fills = [
+            {'time': _ms(OPEN), 'side': 'SELL', 'qty': '2', 'realizedPnl': '0', 'commission': '0.01', 'commissionAsset': 'USDT'},
+            {'time': _ms(CLOSE), 'side': 'BUY', 'qty': '2', 'realizedPnl': '1.6', 'commission': '0.01', 'commissionAsset': 'USDT'},
+        ]
+        self.assertEqual('RECONCILED', self._run(_Client(futures=fills))[0]['status'])
+        self.assertEqual([], self._run(_Client(futures=fills)))
+        s = fr.summary(self.status)
+        self.assertEqual((1, 0), (s['reconciled'], s['skipped']))
+        self.assertEqual(1, sum(1 for k in self._ledger_refs() if k == 'fee-reconcile:short_X_1'))
+
+    def test_new_ambiguous_rows_are_final(self):
+        self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, OPEN, CLOSE, 8.6)
+        self._trade('long_SOL_2', 'LONG', 'SOLUSDT', 0.5, CLOSE + timedelta(seconds=20), None, None)
+        self.assertEqual('AMBIGUOUS', self._run(_Client(spot=self._long_fills()))[0]['status'])
+        self.assertEqual([], self._run(_Client(spot=self._long_fills())))
+
     def test_quantity_mismatch_books_nothing(self):
         self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 3.0, OPEN, CLOSE, 8.6)
         rec = self._run(_Client(spot=self._long_fills()))[0]

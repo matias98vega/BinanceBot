@@ -40,6 +40,25 @@ def _observe(state):
 
 
 class ObservationTests(unittest.TestCase):
+    def test_open_short_without_mark_price_keeps_observation_complete(self):
+        # /fapi/v2/account positions have no markPrice (prod 2026-12-11).
+        class _WithShort(_Client):
+            def futures_account(self):
+                return {'totalUnrealizedProfit': '-0.0767', 'totalWalletBalance': '20', 'positions': [
+                    {'symbol': 'SKHYNIXUSDT', 'positionAmt': '-0.01', 'entryPrice': '898.25',
+                     'unrealizedProfit': '-0.0767', 'notional': '-9.0592'},
+                    {'symbol': 'NVDAUSDT', 'positionAmt': '-0.08', 'entryPrice': '125.08',
+                     'unrealizedProfit': '-0.0056'},
+                    {'symbol': 'BTCUSDT', 'positionAmt': '0', 'entryPrice': '0', 'unrealizedProfit': '0'}]}
+        with patch.object(reconcile_capital_ledger, '_read_json', return_value={}), \
+             patch.object(reconcile_capital_ledger, '_ticker_map',
+                          return_value={'SOLUSDT': 100.0, 'NEARUSDT': 3.0, 'BNBUSDT': 600.0}):
+            obs = reconcile_capital_ledger.observe_capital(client=_WithShort())
+        self.assertEqual([], obs['errors'])
+        marks = {p['symbol']: p['current_price'] for p in obs['open_positions_at_bootstrap']}
+        self.assertAlmostEqual(905.92, marks['SKHYNIXUSDT'])
+        self.assertAlmostEqual(125.08 + (-0.0056 / -0.08), marks['NVDAUSDT'])
+
     def test_untracked_coins_exclude_usdt_and_managed_quantity(self):
         obs = _observe({'positions': [
             {'direction': 'long', 'symbol': 'SOLUSDT', 'quantity': 0.4, 'entry_price': 90.0}]})

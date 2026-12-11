@@ -68,6 +68,7 @@ Severidad:
 | F-34 | Alta | RESUELTO para cierres nuevos (desplegado 2026-12-03 con v1.17, `9ac0b04`); comisión real del exchange pendiente | El PnL registrado por trade es bruto y, en LONG Spot, no coincide con las ejecuciones reales |
 | F-35 | Media | RESUELTO (limpieza de polvo en v1.17; monedas visibles en Telegram, mergeado) | El capital de Telegram ignora las monedas que quedan en Spot |
 | F-36 | Baja | RESUELTO (mergeado) | El aviso de cierre preventivo por BTC se repite y llega aunque no haya posiciones que cerrar |
+| F-37 | Media | RESUELTO (mergeado) | Contabilidad: la observación queda incompleta con cualquier SHORT abierto y la conciliación de comisiones marca como dudosos trades válidos |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -1219,6 +1220,39 @@ no cambia: es solo la notificación, sin nueva `bot_version`.
 
 ---
 
+## F-37 — Observación incompleta con SHORTs abiertos y falsos AMBIGUOUS en comisiones
+
+- **Severidad:** Media · **Estado:** RESUELTO (mergeado)
+- **Archivos:** `trading/reconcile_capital_ledger.py`, `trading/fee_reconciliation.py`.
+- **Origen:** revisión de salud del 2026-12-11, con datos de producción.
+
+**Problema 1.** `observe_capital` usa `/fapi/v2/account`, cuyas posiciones no
+traen `markPrice`. Cualquier posición de Futures abierta generaba
+`missing_futures_position_fields:<símbolo>:current_price` y marcaba toda la
+observación como incompleta. Así, el estado contable quedaba en
+`INCOMPLETE_DATA` y la lista de posiciones abiertas vacía, aunque hubiera
+SHORTs. En producción lo provocaron NVDAUSDT y SKHYNIXUSDT, dos posiciones del
+bot.
+
+**Corrección 1.** Si falta `markPrice`, se deriva de `notional / positionAmt` y,
+si tampoco hay `notional`, de `entryPrice + unrealizedProfit / positionAmt`. La
+equity no cambia: ya se calculaba con `totalWalletBalance +
+totalUnrealizedProfit`.
+
+**Problema 2.** De 33 trades, 13 quedaron AMBIGUOUS, todos SHORT de Futures.
+Todos chocaban con LONGs Spot de julio a noviembre que tienen apertura pero no
+cierre en `trades.jsonl` (hueco previo a v1.16): un trade sin cierre se
+consideraba abierto para siempre. Pero un LONG Spot y un SHORT de Futures salen
+de endpoints distintos, así que sus fills no se mezclan.
+
+**Corrección 2.** El solapamiento solo considera trades del mismo lado. Las filas
+AMBIGUOUS con el motivo anterior se reintentan una vez: se agrega una fila nueva
+y no se reescribe nada. `summary()` usa la última fila de cada trade. Los LONGs
+sin cierre no se tocan, porque son datos históricos. Solo cambia la
+contabilidad; el trading no, así que no hace falta nueva `bot_version`.
+
+---
+
 ## Observaciones de estrategia
 
 Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
@@ -1289,3 +1323,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-03 | Incidente deploy `8086352` | PR | `UnboundLocalError` de `logging` en `CycleRunner.run` y consulta de funding con inicio futuro; deploy revertido automáticamente |
 | 2026-12-04 | F-36 | PR | Aviso de cierre preventivo por BTC solo con posiciones abiertas y con histéresis de 1,5 puntos |
 | 2026-12-09 | F-36 (ajuste) | PR | Aviso de cierre preventivo una vez al cerrar y una al terminar (banda de pausa ±2 %); sin repeticiones en openclaw |
+| 2026-12-11 | F-37 | PR | `markPrice` derivado en la observación de capital; AMBIGUOUS solo contra trades del mismo lado, con reintento único de los anteriores |
