@@ -169,6 +169,11 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual((1, 0), (s['reconciled'], s['skipped']))
         self.assertEqual(1, sum(1 for k in self._ledger_refs() if k == 'fee-reconcile:short_X_1'))
 
+    def test_old_same_side_orphan_does_not_block(self):
+        self._trade('long_SOL_0', 'LONG', 'SOLUSDT', 1.0, OPEN - timedelta(days=60), None, None)
+        self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, OPEN, CLOSE, 8.6)
+        self.assertEqual('RECONCILED', self._run(_Client(spot=self._long_fills()))[0]['status'])
+
     def test_new_ambiguous_rows_are_final(self):
         self._trade('long_SOL_1', 'LONG', 'SOLUSDT', 0.99, OPEN, CLOSE, 8.6)
         self._trade('long_SOL_2', 'LONG', 'SOLUSDT', 0.5, CLOSE + timedelta(seconds=20), None, None)

@@ -1245,10 +1245,21 @@ cierre en `trades.jsonl` (hueco previo a v1.16): un trade sin cierre se
 consideraba abierto para siempre. Pero un LONG Spot y un SHORT de Futures salen
 de endpoints distintos, así que sus fills no se mezclan.
 
-**Corrección 2.** El solapamiento solo considera trades del mismo lado. Las filas
-AMBIGUOUS con el motivo anterior se reintentan una vez: se agrega una fila nueva
-y no se reescribe nada. `summary()` usa la última fila de cada trade. Los LONGs
-sin cierre no se tocan, porque son datos históricos. Solo cambia la
+**Corrección 2.**
+- El solapamiento solo considera trades del mismo lado.
+- Una apertura sin cierre de más de `MAX_WINDOW` (7 días) antes de la ventana se
+  toma como un hueco del registro, no como una posición abierta.
+- Las filas AMBIGUOUS con el motivo anterior se reintentan una vez, solo si el
+  trade sigue dentro de `LOOKBACK` (30 días): se agrega una fila nueva y no se
+  reescribe nada. Es el flujo normal de conciliación aprobado el 2026-12-03, no
+  un backfill.
+- `summary()` usa la última fila de cada trade.
+- Un precio derivado ≤ 0 o no finito deja la observación incompleta.
+- Los LONGs sin cierre no se tocan, porque son datos históricos.
+- Registrado (preexistente): el bootstrap del capital inicial compara las
+  posiciones con sus precios, así que con posiciones abiertas puede fallar con
+  `observation_changed`. En producción no aplica, porque el capital inicial ya
+  existe. Solo cambia la
 contabilidad; el trading no, así que no hace falta nueva `bot_version`.
 
 ---

@@ -141,6 +141,8 @@ def observe_capital(client=None, now=None):
                 mark = abs(notional / amount)
             elif entry is not None and upnl_raw is not None:
                 mark = entry + upnl_raw / amount
+            if mark is not None and not (mark > 0 and math.isfinite(mark)):
+                mark = None  # implausible source data: keep the observation incomplete
         upnl = _number(position.get('unrealizedProfit'))
         missing = [name for name, value in [('entry_price', entry), ('current_price', mark), ('unrealized_pnl', upnl)] if value is None]
         if missing:

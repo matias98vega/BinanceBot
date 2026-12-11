@@ -156,6 +156,10 @@ def _overlaps(trade, trades):
         o_close = other.get('closed_at')
         if o_open is None:
             continue
+        if o_close is None and o_open + MAX_WINDOW < start:
+            # An open record with no close older than MAX_WINDOW is a gap in
+            # trades.jsonl (pre-v1.16), not a position still trading.
+            continue
         if other.get('side') and trade.get('side') and other.get('side') != trade.get('side'):
             continue  # LONG is Spot, SHORT is Futures: their fills never mix
         if o_open - OPEN_MARGIN < end and (o_close is None or o_close + CLOSE_MARGIN > start):
@@ -267,10 +271,13 @@ def _retryable(row):
 
 
 def _latest_rows(rows):
-    latest = {}
+    latest, anonymous = {}, []
     for row in rows:
-        latest[row.get('trade_id')] = row
-    return list(latest.values())
+        if row.get('trade_id'):
+            latest[row['trade_id']] = row
+        else:
+            anonymous.append(row)
+    return list(latest.values()) + anonymous
 
 
 def pending(trades_file=None, ledger_file=None, status_file=None, now=None):

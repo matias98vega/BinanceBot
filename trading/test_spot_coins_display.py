@@ -59,6 +59,18 @@ class ObservationTests(unittest.TestCase):
         self.assertAlmostEqual(905.92, marks['SKHYNIXUSDT'])
         self.assertAlmostEqual(125.08 + (-0.0056 / -0.08), marks['NVDAUSDT'])
 
+    def test_zero_notional_keeps_observation_incomplete(self):
+        class _Bad(_Client):
+            def futures_account(self):
+                return {'totalUnrealizedProfit': '0', 'totalWalletBalance': '20', 'positions': [
+                    {'symbol': 'NVDAUSDT', 'positionAmt': '-0.08', 'entryPrice': '125.08',
+                     'unrealizedProfit': '-0.0056', 'notional': '0'}]}
+        with patch.object(reconcile_capital_ledger, '_read_json', return_value={}), \
+             patch.object(reconcile_capital_ledger, '_ticker_map',
+                          return_value={'SOLUSDT': 100.0, 'NEARUSDT': 3.0, 'BNBUSDT': 600.0}):
+            obs = reconcile_capital_ledger.observe_capital(client=_Bad())
+        self.assertIn('missing_futures_position_fields:NVDAUSDT:current_price', obs['errors'])
+
     def test_untracked_coins_exclude_usdt_and_managed_quantity(self):
         obs = _observe({'positions': [
             {'direction': 'long', 'symbol': 'SOLUSDT', 'quantity': 0.4, 'entry_price': 90.0}]})
