@@ -1,3 +1,7 @@
+# 2026-12-11 — Capital observation and fee reconciliation fixes
+
+- Audit F-37: the capital observation derives the Futures mark price when `/fapi/v2/account` omits it, so an open SHORT no longer makes the accounting `INCOMPLETE_DATA`. Fee reconciliation only treats trades of the same side as overlapping, retries the earlier false AMBIGUOUS rows once, and its summary uses the latest row per trade. Accounting only; no new `bot_version`.
+
 # 2026-12-09 — Preventive BTC alert: one at the close, one at the end
 
 - Audit F-36 follow-up: an episode now ends when BTC is back inside the entry-pause band (`BTC_MOMENTUM_PAUSE_PCT`) and sends a single "Terminó el cierre preventivo" notice. While an episode is active nothing is resent on any channel (Telegram or openclaw). Notification-only; no new `bot_version`.

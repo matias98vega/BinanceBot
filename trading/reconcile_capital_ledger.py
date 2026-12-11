@@ -131,6 +131,18 @@ def observe_capital(client=None, now=None):
             continue
         entry = _number(position.get('entryPrice'))
         mark = _number(position.get('markPrice'))
+        if mark is None:
+            # /fapi/v2/account positions carry no markPrice: derive it from the
+            # notional (or entry + uPnL per unit) so an open position does not
+            # make the whole observation incomplete.
+            notional = _number(position.get('notional'))
+            upnl_raw = _number(position.get('unrealizedProfit'))
+            if notional is not None:
+                mark = abs(notional / amount)
+            elif entry is not None and upnl_raw is not None:
+                mark = entry + upnl_raw / amount
+            if mark is not None and not (mark > 0 and math.isfinite(mark)):
+                mark = None  # implausible source data: keep the observation incomplete
         upnl = _number(position.get('unrealizedProfit'))
         missing = [name for name, value in [('entry_price', entry), ('current_price', mark), ('unrealized_pnl', upnl)] if value is None]
         if missing:

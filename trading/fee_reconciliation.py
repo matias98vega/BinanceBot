@@ -156,6 +156,12 @@ def _overlaps(trade, trades):
         o_close = other.get('closed_at')
         if o_open is None:
             continue
+        if o_close is None and o_open + MAX_WINDOW < start:
+            # An open record with no close older than MAX_WINDOW is a gap in
+            # trades.jsonl (pre-v1.16), not a position still trading.
+            continue
+        if other.get('side') and trade.get('side') and other.get('side') != trade.get('side'):
+            continue  # LONG is Spot, SHORT is Futures: their fills never mix
         if o_open - OPEN_MARGIN < end and (o_close is None or o_close + CLOSE_MARGIN > start):
             return True
     return False
@@ -254,13 +260,33 @@ def _append(path, record):
         os.fsync(f.fileno())
 
 
+# Before 2026-12-11 the overlap check also matched trades of the other side
+# (Spot LONG vs Futures SHORT); those AMBIGUOUS rows get one more attempt.
+_LEGACY_AMBIGUOUS_REASON = 'another trade of the symbol overlaps the window'
+AMBIGUOUS_REASON = 'another trade of the same side and symbol overlaps the window'
+
+
+def _retryable(row):
+    return row.get('status') == STATUS_AMBIGUOUS and row.get('reason') == _LEGACY_AMBIGUOUS_REASON
+
+
+def _latest_rows(rows):
+    latest, anonymous = {}, []
+    for row in rows:
+        if row.get('trade_id'):
+            latest[row['trade_id']] = row
+        else:
+            anonymous.append(row)
+    return list(latest.values()) + anonymous
+
+
 def pending(trades_file=None, ledger_file=None, status_file=None, now=None):
     """Closed trades booked in the ledger and not yet reconciled, oldest first."""
     trades_file = trades_file or history.DEFAULT_TRADES_FILE
     ledger_file = ledger_file or capital_ledger.DEFAULT_LEDGER_FILE
     status_file = status_file or DEFAULT_STATUS_FILE
     now = now or datetime.now(timezone.utc)
-    done = {row.get('trade_id') for row in _read_jsonl(status_file)}
+    done = {row.get('trade_id') for row in _read_jsonl(status_file) if not _retryable(row)}
     booked = _booked_estimates(ledger_file)
     trades = _trades(trades_file)
     out = []
@@ -308,7 +334,7 @@ def run(client, trades_file=None, ledger_file=None, status_file=None, now=None, 
         if adjusted_at and trade['closed_at'] <= adjusted_at:
             record.update(status=STATUS_COVERED, reason='closed before the historical PnL adjustment')
         elif _overlaps(trade, trades):
-            record.update(status=STATUS_AMBIGUOUS, reason='another trade of the symbol overlaps the window')
+            record.update(status=STATUS_AMBIGUOUS, reason=AMBIGUOUS_REASON)
         elif trade['closed_at'] - trade['opened_at'] > MAX_WINDOW:
             record.update(status=STATUS_MISMATCH, reason='window_too_long')
         else:
@@ -352,7 +378,7 @@ def run(client, trades_file=None, ledger_file=None, status_file=None, now=None, 
 
 def summary(status_file=None):
     """Totals of reconciled trades, for Telegram."""
-    rows = _read_jsonl(status_file or DEFAULT_STATUS_FILE)
+    rows = _latest_rows(_read_jsonl(status_file or DEFAULT_STATUS_FILE))
     done = [r for r in rows if r.get('status') == STATUS_RECONCILED]
     return {
         'reconciled': len(done),
