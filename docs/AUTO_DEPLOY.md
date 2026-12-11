@@ -24,7 +24,7 @@ root de `ops/auto_deploy.sh`) cada 10 minutos. En cada corrida:
 
 | Resultado del deploy | Acción |
 |---|---|
-| `IMMUTABLE_RELEASE_DEPLOYED` | Avisa "Deploy completado". |
+| `IMMUTABLE_RELEASE_DEPLOYED` | Avisa "Deploy completado". Si el envío falla, lo reintenta en las corridas siguientes, hasta 24 h. |
 | `BLOCKED_PRE_CUTOVER` | No cambió nada; reintenta con espera creciente (10 min, 20, 40… hasta 6 h). Avisa la primera vez y otra vez al sexto intento. |
 | `DEPLOY_FAILED_BEFORE_CUTOVER` | No cambió nada; reintenta con la misma espera, hasta 3 veces, y después lo trata como fallido. |
 | Muerto por una señal sin resultado, antes de la pausa de cutover (por ejemplo, por falta de memoria) | Se registra como `DEPLOY_INTERRUPTED_BEFORE_CUTOVER` y se trata igual que la fila anterior. |
@@ -68,6 +68,19 @@ Si quedan menos de `AUTO_DEPLOY_MIN_FREE_MB` (1024 MB) libres en el disco de
 las releases, avisa una vez por día como CRITICAL ("Poco disco en el VPS"),
 haya o no una versión pendiente. Con poco disco no despliega y tampoco pausa
 entradas mientras espera que se cierren las posiciones.
+
+Si todos los archivos que cambian entre la release activa y `origin/main` son
+Markdown dentro de `docs/` o en la raíz, no despliega ni pausa entradas:
+registra `SKIP_DOCS_ONLY` y no toca la carpeta de trabajo. Los archivos movidos
+cuentan por su ruta vieja y por la nueva, y cualquier otro archivo (incluido un
+`.md` dentro de `trading/`) despliega como siempre. El siguiente commit con
+código despliega todo junto.
+
+Los avisos finales ("Deploy completado" y "Deploy fallido") quedan pendientes en
+`/var/lib/binancebot-auto-deploy/announce-*` hasta que se envían. Cada corrida
+los reintenta, aunque no haya nada que desplegar, y los descarta pasadas
+`AUTO_DEPLOY_ANNOUNCE_MAX_AGE_SECONDS` (24 h). Cada aviso se envía una sola vez
+por intento: si se vuelve a desplegar el mismo commit, se avisa de nuevo.
 
 Si un deploy está corriendo, espera a la próxima corrida. Si algo no cuadra,
 no borra nada, no despliega y avisa. Un deploy manual iniciado en el mismo

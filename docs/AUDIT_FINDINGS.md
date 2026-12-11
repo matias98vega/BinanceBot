@@ -1256,6 +1256,9 @@ de endpoints distintos, así que sus fills no se mezclan.
 - `summary()` usa la última fila de cada trade.
 - Un precio derivado ≤ 0 o no finito deja la observación incompleta.
 - Los LONGs sin cierre no se tocan, porque son datos históricos.
+- Estado posterior: el 2026-12-11 el operador aplicó el ajuste histórico de
+  F-33 (`historical-pnl-adjustment-pre-v1.16`, −20,996 USDT, sin posiciones
+  abiertas). La contabilidad quedó `ALIGNED`.
 - Registrado (preexistente): el bootstrap del capital inicial compara las
   posiciones con sus precios, así que con posiciones abiertas puede fallar con
   `observation_changed`. En producción no aplica, porque el capital inicial ya
@@ -1335,3 +1338,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-04 | F-36 | PR | Aviso de cierre preventivo por BTC solo con posiciones abiertas y con histéresis de 1,5 puntos |
 | 2026-12-09 | F-36 (ajuste) | PR | Aviso de cierre preventivo una vez al cerrar y una al terminar (banda de pausa ±2 %); sin repeticiones en openclaw |
 | 2026-12-11 | F-37 | PR | `markPrice` derivado en la observación de capital; AMBIGUOUS solo contra trades del mismo lado, con reintento único de los anteriores |
+| 2026-12-11 | Auto-deploy | PR | Aviso de deploy completado/fallido con reintento; los commits solo de documentación no se despliegan (requiere reinstalar con sudo) |

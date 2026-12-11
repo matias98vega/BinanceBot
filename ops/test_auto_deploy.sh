@@ -367,4 +367,80 @@ done
 [[ ! -e "$TMP/vartmp/binancebot-immutable-deploy-20261201T000000Z" && -d "$TMP/vartmp/unrelated" ]] || fail "A27 old deploy dirs pruned, others untouched"
 pass "A27 deploy work dirs in /var/tmp are pruned safely"
 
+# A28 a "Deploy completado" that failed to send is retried on later runs, even
+# though they return early as up to date, and is sent only once.
+rm -rf "$TMP/vartmp"/* "$TMP/releases"/* "$TMP/venvs"/* "$TMP/proc"/*
+positions '[]'
+T28="$(new_commit feature28)"
+touch "$NOTIFY_FAIL"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && -e "$TMP/state/announce-deployed-$T28" ]] || fail "A28 pending notice kept: $out"
+set_current "$T28"
+before="$(notifies 'Deploy completado')"
+run >/dev/null
+[[ "$(notifies 'Deploy completado')" == "$before" ]] || fail "A28 must not send while the channel fails"
+rm -f "$NOTIFY_FAIL"
+out="$(run)"
+[[ "$out" == *UP_TO_DATE* && "$(notifies 'Deploy completado')" == $((before + 1)) ]] || fail "A28 retried notice: $out"
+[[ ! -e "$TMP/state/announce-deployed-$T28" ]] || fail "A28 pending notice removed after sending"
+run >/dev/null
+[[ "$(notifies 'Deploy completado')" == $((before + 1)) ]] || fail "A28 notice sent only once"
+pass "A28 completed notice is retried until sent, once"
+
+# A29 an expired pending notice is dropped instead of retried forever.
+printf 'WARNING\nDeploy completado\nviejo\n' > "$TMP/state/announce-deployed-0000000"
+touch -d '2 days ago' "$TMP/state/announce-deployed-0000000"
+before="$(notifies 'Deploy completado')"
+out="$(run)"
+[[ "$out" == *ANNOUNCE_EXPIRED* && ! -e "$TMP/state/announce-deployed-0000000" ]] || fail "A29 expiry: $out"
+[[ "$(notifies 'Deploy completado')" == "$before" ]] || fail "A29 expired notice not sent"
+pass "A29 stale pending notice expires"
+
+# A30 a docs-only commit is not deployed and does not pause entries; a later
+# code commit deploys everything.
+docs_commit() {
+  local clone="$TMP/dev"
+  git -C "$clone" pull -q origin main 2>/dev/null
+  mkdir -p "$(dirname "$clone/$2")"
+  printf '%s\n' "$1" >> "$clone/$2"
+  git -C "$clone" add -A && git -C "$clone" commit -q -m "$1"
+  git -C "$clone" push -q origin HEAD:main 2>/dev/null
+  git -C "$clone" rev-parse HEAD
+}
+positions '[{"id": "short_X"}]'
+before="$(calls)"
+T30="$(docs_commit notes docs/NOTES.md)"
+T30b="$(docs_commit readme README.md)"
+out="$(run)"
+[[ "$out" == *SKIP_DOCS_ONLY* && "$(calls)" == "$before" && ! -e "$TMP/drain" ]] || fail "A30 docs-only skipped: $out"
+positions '[]'
+T30c="$(docs_commit code trading/x.py)"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && "$(calls)" == $((before + 1)) ]] || fail "A30 code commit deploys: $out"
+pass "A30 docs-only commits are not deployed"
+
+# A31 a move into docs/ or a Markdown file outside docs/ and the root is code.
+positions '[]'
+git -C "$TMP/dev" pull -q origin main 2>/dev/null
+git -C "$TMP/dev" mv trading/x.py docs/x.py && git -C "$TMP/dev" commit -q -m move
+git -C "$TMP/dev" push -q origin HEAD:main 2>/dev/null
+set_current "$T30c"
+before="$(calls)"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && "$(calls)" == $((before + 1)) ]] || fail "A31 renamed code deploys: $out"
+set_current "$(git -C "$TMP/dev" rev-parse HEAD)"
+docs_commit prompt trading/prompts/x.md >/dev/null
+out="$(run)"
+[[ "$out" == *outcome=deployed* ]] || fail "A31 runtime Markdown deploys: $out"
+pass "A31 renames into docs/ and runtime Markdown still deploy"
+
+# A32 the same commit deployed again reports its outcome again.
+T32="$(git -C "$TMP/dev" rev-parse HEAD)"
+before="$(notifies 'Deploy completado')"
+set_current "$BASE"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && "$(notifies 'Deploy completado')" == $((before + 1)) ]] || fail "A32 redeploy notice: $out"
+set_current "$T32"
+pass "A32 a redeploy of the same commit is announced again"
+
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

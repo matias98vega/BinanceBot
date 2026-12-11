@@ -1,3 +1,8 @@
+# 2026-12-11 — Auto-deploy notices and docs-only commits
+
+- `ops/auto_deploy.sh`: "Deploy completado" and "Deploy fallido" are kept pending and retried on every run until sent (up to 24 h), once each. Commits that only change Markdown under `docs/` or at the repository root are not deployed and do not pause entries. Takes effect after the operator reinstalls the root copy (`sudo bash ops/install_auto_deploy.sh`).
+- Operations: the one-time historical PnL adjustment (audit F-33) was applied by the operator; accounting is `ALIGNED`.
+
 # 2026-12-11 — Capital observation and fee reconciliation fixes
 
 - Audit F-37: the capital observation derives the Futures mark price when `/fapi/v2/account` omits it, so an open SHORT no longer makes the accounting `INCOMPLETE_DATA`. Fee reconciliation only treats trades of the same side as overlapping, retries the earlier false AMBIGUOUS rows once, and its summary uses the latest row per trade. Accounting only; no new `bot_version`.
