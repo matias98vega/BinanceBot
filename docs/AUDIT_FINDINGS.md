@@ -69,6 +69,7 @@ Severidad:
 | F-35 | Media | RESUELTO (limpieza de polvo en v1.17; monedas visibles en Telegram, mergeado) | El capital de Telegram ignora las monedas que quedan en Spot |
 | F-36 | Baja | RESUELTO (mergeado) | El aviso de cierre preventivo por BTC se repite y llega aunque no haya posiciones que cerrar |
 | F-37 | Media | RESUELTO (mergeado) | Contabilidad: la observación queda incompleta con cualquier SHORT abierto y la conciliación de comisiones marca como dudosos trades válidos |
+| F-38 | Alta | RESUELTO (v1.18-native-algo-stops, mergeado) | Ningún SHORT tenía stop loss nativo: Binance rechaza STOP_MARKET en `/fapi/v1/order` desde 2025-12-09 |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -1267,6 +1268,47 @@ contabilidad; el trading no, así que no hace falta nueva `bot_version`.
 
 ---
 
+## F-38 — Ningún SHORT tenía stop loss nativo en Binance
+
+- **Severidad:** Alta · **Estado:** RESUELTO (`v1.18-native-algo-stops`, mergeado)
+- **Archivos:** nuevo `trading/futures_stops.py`; `shorts.py`, `futures_close.py`,
+  `sl_guardian.py`, `preventive_futures_close.py`,
+  `orchestration/position_lifecycle.py`, `futures_residuals.py`.
+- **Origen:** revisión de rentabilidad del 2026-12-16. En el journal desde el
+  2026-12-03, las 60 aperturas de SHORT dicen "guardian software" y ninguna
+  "STOP_MARKET nativo". El 2026-12-11, NVDA y SKHYNIX tenían solo la orden LIMIT
+  del TP.
+
+**Problema.** Desde el 2025-12-09, Binance USD-M Futures atiende las órdenes
+condicionales (STOP_MARKET, etc.) solo en la Algo Order API
+(`/fapi/v1/algoOrder`, `algoType=CONDITIONAL`, `triggerPrice`). En
+`/fapi/v1/order` las rechaza con -4120. El bot trataba -4120 como "no
+soportado" y seguía sin avisar. Todas las posiciones dependían del Guardian
+software:
+- corre una vez por minuto;
+- cierra a mercado después del cruce: de los 14 stops desde el 3/12, 10 los
+  cerró el Guardian, con −0,18 de media;
+- si el VPS o el timer caen, la posición queda sin stop.
+
+La referencia se verificó con las librerías python-binance 1.0.38 y ccxt
+4.5.97, porque la documentación de Binance no es accesible desde la sesión.
+
+**Corrección.**
+- El SL nativo se coloca como STOP_MARKET condicional (`reduceOnly`,
+  `CONTRACT_PRICE`) y se guarda como `algo:<algoId>`.
+- Estado, fill, cancelación y reemplazo (trailing, breakeven y recreación tras
+  un parcial) usan los endpoints algo. Los ids numéricos de posiciones
+  anteriores siguen por el camino viejo.
+- Antes de poner un stop y después de un cierre confirmado, se cancelan los
+  stops algo reduce-only que hayan quedado en el símbolo (evita F-19 con
+  órdenes que no aparecen en `openOrders`).
+- El Guardian sigue como respaldo, sin cambios.
+- Si Binance rechaza el stop algo, la posición queda con el Guardian y se avisa,
+  como antes.
+- Niveles de SL/TP, estrategia y sizing: sin cambios.
+
+---
+
 ## Observaciones de estrategia
 
 Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
@@ -1339,3 +1381,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-09 | F-36 (ajuste) | PR | Aviso de cierre preventivo una vez al cerrar y una al terminar (banda de pausa ±2 %); sin repeticiones en openclaw |
 | 2026-12-11 | F-37 | PR | `markPrice` derivado en la observación de capital; AMBIGUOUS solo contra trades del mismo lado, con reintento único de los anteriores |
 | 2026-12-11 | Auto-deploy | PR | Aviso de deploy completado/fallido con reintento; los commits solo de documentación no se despliegan (requiere reinstalar con sudo) |
+| 2026-12-16 | F-38 | PR | SL nativo de SHORT vía Algo Order API (`v1.18-native-algo-stops`) |
