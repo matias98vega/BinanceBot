@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import config
 import decision_timeline
 import futures_reconciliation
+import futures_stops
 import utils
 import version_history
 
@@ -205,19 +206,17 @@ def recreate_short_protection(client, pos, current):
         result['tp_order_id'] = str((tp_order or {}).get('orderId', ''))
         pos['tp_order_id'] = result['tp_order_id']
     if sl not in (None, '') and getattr(config, 'NATIVE_SL_ENABLED', True):
-        sl_order = client.create_futures_order({
-            'symbol': symbol,
-            'side': 'BUY',
-            'type': 'STOP_MARKET',
-            'stopPrice': str(sl),
-            'quantity': str(quantity),
-            'reduceOnly': 'true',
-        })
-        result['sl_order_id'] = str((sl_order or {}).get('orderId', '') or (sl_order or {}).get('strategyId', '')) if sl_order else ''
+        # Conditional orders go through the Algo Order API (audit F-38).
+        try:
+            futures_stops.sweep(client, symbol)
+            result['sl_order_id'] = futures_stops.place(client, symbol, 'BUY', sl, quantity)
+        except Exception as exc:
+            result['sl_error'] = type(exc).__name__
         pos['sl_order_id'] = result['sl_order_id']
     orders = refresh_open_orders(client, symbol)
     result['open_orders_count'] = len(orders)
-    result['ok'] = len(orders) > 0
+    # Algo stops are not listed in openOrders: a placed stop counts too.
+    result['ok'] = len(orders) > 0 or bool(result['sl_order_id'])
     _record('futures_residual_protection_recreated' if result['ok'] else 'futures_residual_protection_failed', symbol, f'{symbol} protection recreate {"ok" if result["ok"] else "failed"}', level='INFO' if result['ok'] else 'CRITICAL', details=result)
     return result
 

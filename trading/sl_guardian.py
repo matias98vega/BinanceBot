@@ -6,7 +6,7 @@ Ultra liviano: no hace análisis, no abre posiciones.
 """
 import sys, os, time, json
 sys.path.insert(0, os.path.dirname(__file__))
-import utils, config, decision_timeline, binance_client, futures_close, risk_bookkeeping
+import utils, config, decision_timeline, binance_client, futures_close, futures_stops, risk_bookkeeping
 from quantity_integrity import format_decimal_quantity
 from spot_recovery_lock import is_spot_long_recovery_pending
 from analytics import AnalyticsLogger
@@ -197,11 +197,10 @@ def _run():
                                 pass
                         if sl_order_id:
                             try:
-                                BINANCE.fut_signed('DELETE', '/fapi/v1/order', {
-                                    'symbol': sym, 'orderId': int(sl_order_id)
-                                })
+                                futures_stops.cancel(BINANCE, sym, sl_order_id)
                             except Exception:
                                 pass
+                        futures_stops.sweep(BINANCE, sym)
                         triggered.append((pos.get('id'), sym, 'short', price, pnl))
                     else:
                         # SL nativo ya cerró la posición — solo limpiar state

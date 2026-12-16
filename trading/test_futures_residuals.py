@@ -72,6 +72,8 @@ class FuturesResidualTests(unittest.TestCase):
         pos = state['positions'][0]
         client = self._client(before_amt='-0.12', before_notional='-17.52', open_orders=[])
         client.futures_open_orders.side_effect = [[], [{'orderId': 111}]]
+        client.fut_signed.side_effect = lambda method, path, params: (
+            {'algoId': 9} if (method, path) == ('POST', '/fapi/v1/algoOrder') else [])
 
         result = futures_residuals.handle_after_partial_short(
             pos,
@@ -86,7 +88,11 @@ class FuturesResidualTests(unittest.TestCase):
         self.assertEqual(result['status'], 'protection_recreated')
         payloads = [call.args[0] for call in client.create_futures_order.call_args_list]
         self.assertIn('LIMIT', {payload['type'] for payload in payloads})
-        self.assertIn('STOP_MARKET', {payload['type'] for payload in payloads})
+        # The stop goes through the Algo Order API (audit F-38).
+        algo = [c.args for c in client.fut_signed.call_args_list if c.args[:2] == ('POST', '/fapi/v1/algoOrder')]
+        self.assertEqual('STOP_MARKET', algo[0][2]['type'])
+        self.assertEqual('150', algo[0][2]['triggerPrice'])
+        self.assertEqual('algo:9', pos['sl_order_id'])
 
     def test_large_residual_without_orders_blocks_if_protection_cannot_be_recreated(self):
         state = {'positions': [{'symbol': 'SPCXUSDT', 'direction': 'short', 'quantity': 0.12, 'tp': 130, 'sl': 150}]}

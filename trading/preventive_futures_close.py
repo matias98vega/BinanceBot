@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import config
 import decision_timeline
 import futures_residuals
+import futures_stops
 import trade_pnl
 
 
@@ -99,10 +100,20 @@ def _cleanup_protection(client, pos):
                 order_ids.append(order['orderId'])
     except Exception as exc:
         errors.append({'stage': 'list_open_orders', 'error': _error_text(exc)})
-    for key in ('tp_order_id', 'sl_order_id'):
-        if pos.get(key) not in (None, ''):
-            order_ids.append(pos[key])
+    if pos.get('tp_order_id') not in (None, ''):
+        order_ids.append(pos['tp_order_id'])
     cancelled = []
+    sl_id = pos.get('sl_order_id')
+    if sl_id not in (None, '') and futures_stops.is_algo(sl_id):
+        # Algo stops are not in openOrders and use their own endpoint (audit F-38).
+        try:
+            futures_stops.cancel(client, symbol, sl_id)
+            cancelled.append(sl_id)
+        except Exception as exc:
+            errors.append({'stage': 'cancel_protection', 'order_id': sl_id, 'error': _error_text(exc)})
+    elif sl_id not in (None, ''):
+        order_ids.append(sl_id)
+
     seen = set()
     for order_id in order_ids:
         marker = str(order_id)
@@ -114,6 +125,9 @@ def _cleanup_protection(client, pos):
             cancelled.append(order_id)
         except Exception as exc:
             errors.append({'stage': 'cancel_protection', 'order_id': order_id, 'error': _error_text(exc)})
+    if hasattr(client, 'fut_signed'):
+        for err in futures_stops.sweep(client, symbol):
+            errors.append({'stage': 'sweep_algo_stops', 'error': err})
     return {'cancelled_order_ids': cancelled, 'cleanup_errors': errors}
 
 

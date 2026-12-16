@@ -384,11 +384,40 @@ class FakeBinanceClient:
             raise FakeBinanceError('Order does not exist.', -2013)
         if (method, path) == ('POST', '/fapi/v1/order'): return self._futures_order(params)
         if (method, path) == ('DELETE', '/fapi/v1/order'): return self._cancel_order(params)
+        if path in ('/fapi/v1/algoOrder', '/fapi/v1/openAlgoOrders'):
+            return self._algo(method, path, params)
         if (method, path) == ('POST', '/fapi/v1/leverage'):
             self.state.leverage[params['symbol'].upper()] = int(params['leverage'])
             return {'symbol': params['symbol'].upper(), 'leverage': int(params['leverage'])}
         raise NotImplementedError(f'Fake futures signed endpoint: {method} {path}')
     fut_signed = futures_signed
+
+    def _algo(self, method, path, params):
+        """Conditional orders (Algo Order API, audit F-38): stored, never triggered."""
+        algos = self.__dict__.setdefault('_algo_orders', {})
+        if (method, path) == ('POST', '/fapi/v1/algoOrder'):
+            if params.get('algoType') != 'CONDITIONAL' or not params.get('triggerPrice'):
+                raise FakeBinanceError('invalid algo order', -1102)
+            algo_id = self.state.order_id()
+            algos[algo_id] = {'algoId': algo_id, 'algoType': 'CONDITIONAL', 'orderType': params.get('type'),
+                              'symbol': params['symbol'].upper(), 'side': params.get('side'),
+                              'quantity': str(params.get('quantity')), 'triggerPrice': str(params['triggerPrice']),
+                              'reduceOnly': str(params.get('reduceOnly')).lower() == 'true', 'algoStatus': 'NEW'}
+            return deepcopy(algos[algo_id])
+        if (method, path) == ('GET', '/fapi/v1/openAlgoOrders'):
+            return [deepcopy(a) for a in algos.values() if a['algoStatus'] == 'NEW'
+                    and (not params.get('symbol') or a['symbol'] == params['symbol'])]
+        algo = algos.get(int(params.get('algoId') or 0))
+        if algo is None:
+            raise FakeBinanceError('Order does not exist.', -2013)
+        if method == 'GET':
+            return deepcopy(algo)
+        if method == 'DELETE':
+            if algo['algoStatus'] != 'NEW':
+                raise FakeBinanceError('Unknown order sent.', -2011)
+            algo['algoStatus'] = 'CANCELED'
+            return {'algoId': algo['algoId'], 'code': '200', 'msg': 'success'}
+        raise NotImplementedError(f'Fake futures signed endpoint: {method} {path}')
 
     def clean_dust(self, dry_run=True, exclude_assets=None):
         self._call('clean_dust', dry_run=dry_run)

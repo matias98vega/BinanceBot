@@ -10,6 +10,7 @@ a close that may not have happened (audit F-02 and F-19).
 import time
 
 import config
+import futures_stops
 import trade_pnl
 
 CLOSED = 'closed'
@@ -62,20 +63,11 @@ def close_quantity(client, symbol, local_qty):
 
 
 def stop_order_fill(client, symbol, order_id):
-    """(avg_price, executed_qty) of a FILLED native stop order, or None (audit F-15)."""
-    if order_id in (None, ''):
-        return None
-    try:
-        details = client.fut_signed('GET', '/fapi/v1/order', {'symbol': symbol, 'orderId': int(order_id)})
-        if str(details.get('status') or '').upper() != 'FILLED':
-            return None
-        fill = float(details.get('avgPrice') or 0)
-        executed = float(details.get('executedQty') or 0)
-    except Exception:
-        return None
-    if fill <= 0 or executed <= 0:
-        return None
-    return fill, executed
+    """(avg_price, executed_qty) of an executed native stop, or None (audit F-15).
+
+    Algo stops (audit F-38) and legacy regular stop orders are both read.
+    """
+    return futures_stops.fill(client, symbol, order_id)
 
 
 def order_fill(client, symbol, order_id):
@@ -221,12 +213,18 @@ def cancel_short_protections(client, pos):
     """
     failed = []
     symbol = pos.get('symbol')
-    for key in ('tp_order_id', 'sl_order_id'):
-        order_id = pos.get(key)
-        if not order_id:
-            continue
+    tp_id = pos.get('tp_order_id')
+    if tp_id:
         try:
-            client.fut_signed('DELETE', '/fapi/v1/order', {'symbol': symbol, 'orderId': int(order_id)})
+            client.fut_signed('DELETE', '/fapi/v1/order', {'symbol': symbol, 'orderId': int(tp_id)})
         except Exception:
-            failed.append(str(order_id))
+            failed.append(str(tp_id))
+    sl_id = pos.get('sl_order_id')
+    if sl_id:
+        try:
+            futures_stops.cancel(client, symbol, sl_id)
+        except Exception:
+            failed.append(str(sl_id))
+    # Untracked algo stops of this symbol too (audit F-38).
+    futures_stops.sweep(client, symbol)
     return failed

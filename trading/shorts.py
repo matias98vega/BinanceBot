@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
 Módulo SHORT — gestión de posiciones short en Futures (fapi).
-SL: STOP_MARKET nativo en el exchange (si NATIVE_SL_ENABLED=True) + guardian software como fallback.
+SL: STOP_MARKET nativo vía Algo Order API (si NATIVE_SL_ENABLED=True) + guardian software como fallback.
 TP: orden LIMIT + reduceOnly=true.
 """
 import sys, os, time, math
 import urllib.error as _ue
 sys.path.insert(0, os.path.dirname(__file__))
 import utils, config, capital_manager, decision_timeline, binance_client, pre_entry_safety_gate, futures_close
+import futures_stops
 import order_idempotency
 import trade_pnl
 
@@ -15,36 +16,21 @@ BINANCE = binance_client.get_default_client()
 
 
 def _place_stop_market(symbol, side, stop_price, quantity, reduce_only=True):
+    """Coloca el SL nativo como orden condicional (Algo Order API, audit F-38).
+
+    Desde 2025-12-09 Binance rechaza STOP_MARKET en /fapi/v1/order (-4120); el
+    SL va por /fapi/v1/algoOrder. Antes de colocarlo se cancelan los stops
+    reduce-only que hayan quedado de otra posición del mismo símbolo. Retorna
+    {'orderId': 'algo:<algoId>'}; cualquier error se propaga y el caller deja
+    el Guardian software como fallback y avisa.
     """
-    Coloca una orden STOP_MARKET en Binance Futures.
-    Si Binance devuelve -4120 (endpoint no soportado para esta cuenta/par),
-    retorna None silenciosamente — el guardian software cubre como fallback.
-    El endpoint Algo (/fapi/v1/order/algo) no está disponible en esta cuenta.
-    """
-    import urllib.error as _ue
-    params = {
-        'symbol':     symbol,
-        'side':       side,
-        'type':       'STOP_MARKET',
-        'stopPrice':  str(stop_price),
-        'quantity':   str(quantity),
-        'reduceOnly': 'true' if reduce_only else 'false',
-    }
+    futures_stops.sweep(BINANCE, symbol)
+    params = {'symbol': symbol, 'side': side, 'type': 'STOP_MARKET',
+              'triggerPrice': str(stop_price), 'quantity': str(quantity)}
     try:
-        return BINANCE.fut_signed('POST', '/fapi/v1/order', params)
+        return {'orderId': futures_stops.place(BINANCE, symbol, side, stop_price, quantity)}
     except _ue.HTTPError as e:
-        details = utils.extract_http_error_details(e)
-        body = details.get('raw_body') or ''
-        code = details.get('code') if details.get('code') is not None else -1
-        try:
-            e.binance_body = body
-        except Exception:
-            pass
-        if code == -4120:
-            # SL nativo no soportado en esta cuenta para este par
-            # Guardian software cubre como fallback — no es un error crítico
-            return None
-        utils.log_binance_http_error('futures native stop market', symbol, side, 'STOP_MARKET', params, e)
+        utils.log_binance_http_error('futures native stop market (algo)', symbol, side, 'STOP_MARKET', params, e)
         raise
 
 
@@ -480,11 +466,7 @@ def manage_short(pos, state):
     if sl_order_id:
         # Verificar que la orden nativa sigue activa en el exchange
         try:
-            order_info = BINANCE.fut_signed('GET', '/fapi/v1/order', {
-                'symbol': sym, 'orderId': int(sl_order_id)
-            })
-            status = str(order_info.get('status', '') or '').upper()
-            if status in futures_close.TERMINAL_UNFILLED or status == 'FILLED':
+            if futures_stops.status(BINANCE, sym, sl_order_id) != futures_stops.ACTIVE:
                 # La orden ya no está activa (cancelada, expirada, rechazada o ejecutada)
                 pos['sl_order_id'] = ''
                 sl_order_id = ''
@@ -579,9 +561,7 @@ def _replace_native_sl(symbol, old_order_id, new_sl_price, qty):
     # Cancelar viejo
     if old_order_id:
         try:
-            BINANCE.fut_signed('DELETE', '/fapi/v1/order', {
-                'symbol': symbol, 'orderId': int(old_order_id)
-            })
+            futures_stops.cancel(BINANCE, symbol, old_order_id)
         except Exception:
             pass
     # Colocar nuevo
