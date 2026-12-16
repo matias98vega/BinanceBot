@@ -143,5 +143,60 @@ class CallSiteTests(unittest.TestCase):
         self.assertEqual('algo:3', p['sl_order_id'])  # unreadable: keep (audit F-20)
 
 
+class ReviewFollowUpTests(unittest.TestCase):
+    def test_flat_short_books_executed_native_stop_at_its_fill(self):
+        pos = {'symbol': 'XUSDT', 'entry_price': 10.0, 'quantity': 1.0, 'sl': 11.0, 'tp': 9.0,
+               'sl_order_id': 'algo:3', 'entry_time': 10 ** 12, 'trail_trough': 10.0}
+        client = _Client({('GET', '/fapi/v1/algoOrder'): {'algoStatus': 'FINISHED', 'actualOrderId': 5},
+                          ('GET', '/fapi/v1/order'): {'status': 'FILLED', 'avgPrice': '11.2', 'executedQty': '1'},
+                          ('GET', '/fapi/v1/openAlgoOrders'): []})
+        # Price already fell back under entry: the price rule alone would say TP.
+        with patch.object(shorts, 'BINANCE', client), \
+             patch.object(client, 'get_fut_price', create=True, return_value=9.5), \
+             patch.object(shorts, '_short_position_confirmed_flat', return_value=True), \
+             patch.object(shorts, '_settle_earlier_closes_on_flat', return_value=(0.0, 0.0)):
+            action, price, pnl = shorts.manage_short(pos, {})
+        self.assertEqual('closed_sl', action)
+        self.assertEqual(11.2, price)
+        self.assertLess(pnl, 0)
+
+    def test_recreate_protection_keeps_live_algo_stop(self):
+        import futures_residuals
+        client = _Client({('GET', '/fapi/v1/algoOrder'): {'algoStatus': 'NEW'}})
+        client.create_futures_order = lambda payload: {'orderId': 1}
+        client.futures_open_orders = lambda params=None: []
+        pos = {'symbol': 'XUSDT', 'tp': 9.0, 'sl': 11.0, 'sl_order_id': 'algo:3'}
+        with patch.object(futures_residuals, '_record'):
+            result = futures_residuals.recreate_short_protection(client, pos, {'position_amt': -1})
+        self.assertEqual('algo:3', pos['sl_order_id'])
+        self.assertTrue(result['ok'])
+        paths = [c[:2] for c in client.calls]
+        self.assertNotIn(('DELETE', '/fapi/v1/algoOrder'), paths)
+        self.assertNotIn(('POST', '/fapi/v1/algoOrder'), paths)
+
+    def test_small_residual_close_cancels_algo_stop(self):
+        import futures_residuals
+        client = _Client({('GET', '/fapi/v1/openAlgoOrders'): []})
+        pos = {'symbol': 'XUSDT', 'sl_order_id': 'algo:3'}
+        closed = {'ok': True, 'status': 'closed'}
+        with patch.object(futures_residuals, 'refresh_position', return_value={'position_amt': -0.1, 'notional': -1.0}), \
+             patch.object(futures_residuals, 'refresh_open_orders', return_value=[]), \
+             patch.object(futures_residuals, 'close_residual_reduce_only', return_value=dict(closed)):
+            result = futures_residuals.handle_after_partial_short(pos, {'positions': []}, client, max_notional=3.0)
+        self.assertEqual('closed', result['status'])
+        self.assertIn(('DELETE', '/fapi/v1/algoOrder', {'symbol': 'XUSDT', 'algoId': 3}), client.calls)
+        self.assertIn(('GET', '/fapi/v1/openAlgoOrders', {'symbol': 'XUSDT'}), client.calls)
+
+    def test_reconciliation_counts_algo_stop_as_protection(self):
+        import futures_reconciliation
+        client = _Client({('GET', '/fapi/v1/openAlgoOrders'): [{'algoId': 4, 'symbol': 'XUSDT', 'reduceOnly': True}]})
+        client.futures_open_orders = lambda params=None: []
+        orders = futures_reconciliation.collect_open_orders(client, [{'symbol': 'XUSDT'}])
+        self.assertEqual(1, len(orders['XUSDT']))
+        unread = _Client(fail={('GET', '/fapi/v1/openAlgoOrders')})
+        unread.futures_open_orders = lambda params=None: []
+        self.assertEqual([], futures_reconciliation.collect_open_orders(unread, [{'symbol': 'XUSDT'}])['XUSDT'])
+
+
 if __name__ == '__main__':
     unittest.main()

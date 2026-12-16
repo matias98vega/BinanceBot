@@ -124,6 +124,24 @@ def _truthy(value):
     return value is True or str(value).lower() == 'true'
 
 
+def open_stops(client, symbol):
+    """Open reduce-only/closePosition algo orders of ``symbol``.
+
+    Raises when the list cannot be read: callers decide what unknown means.
+    """
+    rows = client.fut_signed('GET', OPEN_ALGO_PATH, {'symbol': symbol})
+    if isinstance(rows, dict):
+        rows = rows.get('orders') or rows.get('rows') or []
+    result = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get('symbol') not in (None, symbol):
+            continue
+        if not (_truthy(row.get('reduceOnly')) or _truthy(row.get('closePosition'))):
+            continue
+        result.append(row)
+    return result
+
+
 def sweep(client, symbol, keep=None):
     """Cancel open reduce-only algo orders of ``symbol`` except ``keep``.
 
@@ -133,16 +151,10 @@ def sweep(client, symbol, keep=None):
     """
     errors = []
     try:
-        rows = client.fut_signed('GET', OPEN_ALGO_PATH, {'symbol': symbol})
+        rows = open_stops(client, symbol)
     except Exception as exc:
         return [f'list:{type(exc).__name__}']
-    if isinstance(rows, dict):
-        rows = rows.get('orders') or rows.get('rows') or []
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or row.get('symbol') not in (None, symbol):
-            continue
-        if not (_truthy(row.get('reduceOnly')) or _truthy(row.get('closePosition'))):
-            continue
+    for row in rows:
         algo_id = row.get('algoId')
         if algo_id in (None, '') or f'{ALGO_PREFIX}{algo_id}' == keep:
             continue

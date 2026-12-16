@@ -448,10 +448,19 @@ def manage_short(pos, state):
         # the current price (audit F-28).
         earlier_pnl, earlier_executed = _settle_earlier_closes_on_flat(pos)
         remaining = max(float(qty or 0) - earlier_executed, 0.0)
-        pnl = trade_pnl.short_net_pnl(entry, price_now, remaining)
+        # A native stop that executed is booked at its real fill as a SL,
+        # not at the current price (audit F-38).
+        stop_fill = None
+        if pos.get('sl_order_id'):
+            stop_fill = futures_close.stop_order_fill(BINANCE, sym, pos['sl_order_id'])
         # The position is gone: cancel whichever protection is still live
         # (TP or native SL) so it cannot act on a future SHORT (audit F-19).
         _cancel_short_protections(pos)
+        if stop_fill:
+            fill_price = stop_fill[0]
+            pnl = trade_pnl.short_net_pnl(entry, fill_price, remaining)
+            return 'closed_sl', fill_price, pnl + earlier_pnl
+        pnl = trade_pnl.short_net_pnl(entry, price_now, remaining)
         if price_now < entry:
             return 'closed_tp', price_now, pnl + earlier_pnl
         else:

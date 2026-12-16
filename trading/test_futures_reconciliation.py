@@ -373,12 +373,14 @@ class FuturesReconciliationTests(unittest.TestCase):
     def test_collect_open_orders_does_not_close_positions(self):
         binance = Mock()
         binance.futures_open_orders.return_value = []
+        binance.fut_signed.return_value = []
 
         result = futures_reconciliation.collect_open_orders(binance, [self._observed_short('BNBUSDT')])
 
         self.assertEqual(result, {'BNBUSDT': []})
         binance.futures_open_orders.assert_called_once_with({'symbol': 'BNBUSDT'})
-        self.assertFalse(binance.fut_signed.called)
+        # Only the read of open algo stops (audit F-38); never a write.
+        binance.fut_signed.assert_called_once_with('GET', '/fapi/v1/openAlgoOrders', {'symbol': 'BNBUSDT'})
         self.assertFalse(binance.create_futures_order.called)
 
 

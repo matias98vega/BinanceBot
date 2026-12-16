@@ -1273,7 +1273,8 @@ contabilidad; el trading no, así que no hace falta nueva `bot_version`.
 - **Severidad:** Alta · **Estado:** RESUELTO (`v1.18-native-algo-stops`, mergeado)
 - **Archivos:** nuevo `trading/futures_stops.py`; `shorts.py`, `futures_close.py`,
   `sl_guardian.py`, `preventive_futures_close.py`,
-  `orchestration/position_lifecycle.py`, `futures_residuals.py`.
+  `orchestration/position_lifecycle.py`, `futures_residuals.py`,
+  `futures_recovery.py`, `futures_reconciliation.py`.
 - **Origen:** revisión de rentabilidad del 2026-12-16. En el journal desde el
   2026-12-03, las 60 aperturas de SHORT dicen "guardian software" y ninguna
   "STOP_MARKET nativo". El 2026-12-11, NVDA y SKHYNIX tenían solo la orden LIMIT
@@ -1306,6 +1307,17 @@ La referencia se verificó con las librerías python-binance 1.0.38 y ccxt
 - Si Binance rechaza el stop algo, la posición queda con el Guardian y se avisa,
   como antes.
 - Niveles de SL/TP, estrategia y sizing: sin cambios.
+
+**Revisión del PR.** Se corrigieron cuatro caminos que no veían los stops algo:
+- el cierre de un residual chico y el cierre de recovery ahora cancelan el stop
+  algo y barren los que queden;
+- la recreación de protección conserva un stop algo que sigue vivo (o cuyo
+  estado no se puede leer) en lugar de barrerlo y arriesgar quedarse sin stop;
+- un SHORT encontrado plano con su stop nativo ejecutado se registra como
+  `closed_sl` al precio real del fill, no clasificado por el precio actual;
+- la reconciliación cuenta un stop algo reduce-only como protección, así que
+  una posición con solo el stop nativo no se marca "sin protección" ni bloquea
+  entradas.
 
 ---
 
