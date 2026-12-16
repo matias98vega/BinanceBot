@@ -7,6 +7,7 @@ import os
 import time
 from datetime import datetime, timezone
 
+import futures_stops
 import version_history
 
 TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -452,7 +453,15 @@ def collect_open_orders(binance, observed_positions):
         except Exception as exc:
             logging.warning('futures reconciliation open orders read failed symbol=%s error=%s', symbol, exc)
             orders = None
-        result[symbol] = orders if isinstance(orders, list) else []
+        orders = orders if isinstance(orders, list) else []
+        if not orders and hasattr(binance, 'fut_signed'):
+            # Native stops live in the Algo Order API and are not listed in
+            # openOrders (audit F-38): a reduce-only algo stop protects too.
+            try:
+                orders = futures_stops.open_stops(binance, symbol)
+            except Exception as exc:
+                logging.warning('futures reconciliation algo orders read failed symbol=%s error=%s', symbol, exc)
+        result[symbol] = orders
     return result
 
 

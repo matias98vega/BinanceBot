@@ -1,3 +1,8 @@
+# 2026-12-16 — v1.18-native-algo-stops
+
+- Audit F-38: since 2025-12-09 Binance rejects STOP_MARKET on `/fapi/v1/order` (-4120), so every SHORT ran with only the Guardian software stop. The native stop is now a CONDITIONAL STOP_MARKET on `/fapi/v1/algoOrder`; status, fill, cancel and replace use the algo endpoints, and stale reduce-only algo stops are swept per symbol. New `bot_version`.
+- Profitability review (2026-12-16): since 2026-12-03, 57 SHORTs, +0.90 USDT net reconciled with Binance; strategy unchanged pending more data.
+
 # 2026-12-11 — Auto-deploy notices and docs-only commits
 
 - `ops/auto_deploy.sh`: "Deploy completado" and "Deploy fallido" are kept pending and retried on every run until sent (up to 24 h), once each. Commits that only change Markdown under `docs/` or at the repository root are not deployed and do not pause entries. Takes effect after the operator reinstalls the root copy (`sudo bash ops/install_auto_deploy.sh`).

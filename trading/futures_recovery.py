@@ -8,6 +8,7 @@ import config
 import decision_timeline
 import futures_reconciliation
 import futures_residuals
+import futures_stops
 import utils
 
 
@@ -229,6 +230,11 @@ def close_position(symbol, confirm=None, client=None, status_file=None):
         'after_position_amt': after_amt,
         'order_id': (order or {}).get('orderId') if isinstance(order, dict) else None,
     }
+    if success and hasattr(client, 'fut_signed'):
+        # Leftover algo stops could act on a future position (audit F-38).
+        stop_errors = futures_stops.sweep(client, symbol)
+        if stop_errors:
+            result['algo_stop_errors'] = stop_errors
     _record(
         'futures_recovery_close_success' if success else 'futures_recovery_close_error',
         f'{symbol} recovery close {"success" if success else "not fully closed"}',

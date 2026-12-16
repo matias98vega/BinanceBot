@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.17-dust-cleaning'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.18-native-algo-stops'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -485,7 +485,7 @@ VERSION_HISTORY = [
         'version': 'v1.17-dust-cleaning',
         'label': 'Weekly dust conversion and historical PnL adjustment',
         'started_at': '2026-12-03T22:24:40Z',
-        'ended_at': None,
+        'ended_at': '2026-12-16T16:59:20Z',
         'capabilities': [
             'The weekly Spot dust conversion to BNB runs for real by default (operator-approved 2026-12-03, audit F-35); coins of a tracked LONG position are never converted',
             'record_historical_pnl_adjustment.py books once, with operator confirmation, the pre-v1.16 trading result missing from the capital ledger (audit F-33)',
@@ -503,6 +503,28 @@ VERSION_HISTORY = [
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'high',
+    },
+    {
+        'version': 'v1.18-native-algo-stops',
+        'label': 'Native SHORT stops through the Algo Order API',
+        'started_at': '2026-12-16T16:59:20Z',
+        'ended_at': None,
+        'capabilities': [
+            'The SHORT native stop-loss is placed as a CONDITIONAL STOP_MARKET on /fapi/v1/algoOrder (audit F-38); the Guardian software stop stays as fallback',
+            'Status, fill, cancel and trailing/breakeven replace of the stop use the algo endpoints; positions opened earlier keep the legacy path',
+            'Reduce-only algo stops left on a symbol are cancelled before a new stop and after a confirmed close',
+            'New LONG entries stay paused (S-05)',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'If Binance rejects the algo stop (for example on a tokenized stock), the position keeps only the Guardian software stop and an alert is sent',
+            'Strategy, scoring, sizing, leverage and TP/SL levels are unchanged',
+        ],
+        'fixes': [
+            'Since 2025-12-09 every SHORT ran without a native stop: STOP_MARKET on /fapi/v1/order is rejected with -4120 and the bot fell back silently (audit F-38)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'medium',
     },
 ]
 

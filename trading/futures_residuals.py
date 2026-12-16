@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import config
 import decision_timeline
 import futures_reconciliation
+import futures_stops
 import utils
 import version_history
 
@@ -205,19 +206,31 @@ def recreate_short_protection(client, pos, current):
         result['tp_order_id'] = str((tp_order or {}).get('orderId', ''))
         pos['tp_order_id'] = result['tp_order_id']
     if sl not in (None, '') and getattr(config, 'NATIVE_SL_ENABLED', True):
-        sl_order = client.create_futures_order({
-            'symbol': symbol,
-            'side': 'BUY',
-            'type': 'STOP_MARKET',
-            'stopPrice': str(sl),
-            'quantity': str(quantity),
-            'reduceOnly': 'true',
-        })
-        result['sl_order_id'] = str((sl_order or {}).get('orderId', '') or (sl_order or {}).get('strategyId', '')) if sl_order else ''
+        # Conditional orders go through the Algo Order API (audit F-38).
+        # A tracked stop that is still live (or whose state cannot be read)
+        # is kept: sweeping it first and then failing to place a new one
+        # would leave the position without a native stop.
+        existing = str(pos.get('sl_order_id') or '')
+        existing_live = False
+        if existing:
+            try:
+                existing_live = futures_stops.status(client, symbol, existing) == futures_stops.ACTIVE
+            except Exception:
+                existing_live = True
+        if existing_live:
+            result['sl_order_id'] = existing
+            result['sl_kept'] = True
+        else:
+            try:
+                futures_stops.sweep(client, symbol)
+                result['sl_order_id'] = futures_stops.place(client, symbol, 'BUY', sl, quantity)
+            except Exception as exc:
+                result['sl_error'] = type(exc).__name__
         pos['sl_order_id'] = result['sl_order_id']
     orders = refresh_open_orders(client, symbol)
     result['open_orders_count'] = len(orders)
-    result['ok'] = len(orders) > 0
+    # Algo stops are not listed in openOrders: a placed stop counts too.
+    result['ok'] = len(orders) > 0 or bool(result['sl_order_id'])
     _record('futures_residual_protection_recreated' if result['ok'] else 'futures_residual_protection_failed', symbol, f'{symbol} protection recreate {"ok" if result["ok"] else "failed"}', level='INFO' if result['ok'] else 'CRITICAL', details=result)
     return result
 
@@ -240,6 +253,18 @@ def handle_after_partial_short(pos, state, client, out_fn=None, alert_fn=None, m
         cancelled = cancel_reduce_only_orders(client, symbol, orders)
         result = close_residual_reduce_only(client, state, pos, current, report_dir=report_dir)
         result['cancelled_reduce_only_orders'] = cancelled
+        if result.get('ok'):
+            # Algo stops are not in openOrders (audit F-38): cancel them once
+            # the residual is flat so none can act on a future SHORT.
+            stop_errors = []
+            if pos.get('sl_order_id'):
+                try:
+                    futures_stops.cancel(client, symbol, pos['sl_order_id'])
+                except Exception as exc:
+                    stop_errors.append(f'cancel:{type(exc).__name__}')
+            stop_errors.extend(futures_stops.sweep(client, symbol))
+            if stop_errors:
+                result['algo_stop_errors'] = stop_errors
         if out_fn:
             out_fn(f'Futures residual {symbol}: cierre reduceOnly {result.get("status")}')
         return result

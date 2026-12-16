@@ -8,6 +8,7 @@ import config
 import order_idempotency
 import decision_timeline
 import futures_residuals
+import futures_stops
 import rebalance
 import risk_bookkeeping
 import residuals
@@ -483,9 +484,7 @@ def check_partial_short(pos, state, binance, out_fn, analytics):
         if config.NATIVE_SL_ENABLED:
             if old_sl_id:
                 try:
-                    binance.fut_signed('DELETE', '/fapi/v1/order', {
-                        'symbol': sym, 'orderId': int(old_sl_id)
-                    })
+                    futures_stops.cancel(binance, sym, old_sl_id)
                 except Exception:
                     pass
             try:
