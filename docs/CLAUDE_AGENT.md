@@ -24,8 +24,8 @@ el servicio:
 
 - no puede pasar de 500 MB de RAM y 512 MB de swap;
 - es lo primero que el kernel mata si falta memoria (`OOMScoreAdjust=900`);
-- se reinicia solo al minuto de cerrarse. Si falla 10 veces en una hora (por
-  ejemplo, si venció el login), queda detenido.
+- se reinicia solo al minuto de cerrarse. Si sigue fallando (sin red, o con el
+  login vencido), reintenta cada vez más espaciado, hasta cada 30 minutos.
 
 Con ese límite puede andar lento o cortarse. Los valores son un punto de
 partida, sin medir en el VPS. Para ajustarlos: `sudo systemctl edit binancebot-agent`.
@@ -35,7 +35,7 @@ partida, sin medir en el VPS. Para ajustarlos: `sudo systemctl edit binancebot-a
 `binancebot-auto-deploy` detiene el agente justo antes de cada intento y lo
 vuelve a abrir al terminar, **salga bien o mal**. Si el deploy muere a mitad de
 camino, lo abre la corrida siguiente (10 minutos). Si el agente estaba detenido
-a mano, queda detenido. Un problema con el agente nunca frena un deploy.
+a mano, o lo deshabilitás durante el deploy, queda detenido. Un problema con el agente nunca frena un deploy.
 
 Lo que el agente esté haciendo en ese momento se corta. Al volver, Remote
 Control recupera las conversaciones si pasaron menos de unas 4 horas.

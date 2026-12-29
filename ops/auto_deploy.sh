@@ -103,6 +103,14 @@ agent_pause() {
 agent_resume() {
   local marker="${STATE_DIR}/agent-paused"
   [[ -e "$marker" ]] || return 0
+  # Disabled or removed by the operator while it was paused: leave it off. Only
+  # a definite answer counts; an unreadable one falls through to the start.
+  case "$(timeout 10 "$SYSTEMCTL" is-enabled "$AGENT_UNIT" 2>/dev/null || true)" in
+    disabled|masked|not-found)
+      rm -f -- "$marker"
+      say "AGENT_LEFT_DISABLED ${AGENT_UNIT}"
+      return 0 ;;
+  esac
   if timeout 30 "$SYSTEMCTL" start --no-block "$AGENT_UNIT" >/dev/null 2>&1; then
     rm -f -- "$marker"
     say "AGENT_RESUMED ${AGENT_UNIT}"

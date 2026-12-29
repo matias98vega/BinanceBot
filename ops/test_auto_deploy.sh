@@ -47,6 +47,7 @@ cat > "$TMP/systemctl_stub.sh" <<'STUB'
 [[ "${*: -1}" == binancebot-agent.service ]] || exit 9
 case "$1" in
   is-active) cat "$AGENT_STATE" 2>/dev/null || printf 'inactive\n'; [[ "$(cat "$AGENT_STATE" 2>/dev/null)" == active ]] ;;
+  is-enabled) cat "$AGENT_ENABLED" 2>/dev/null || printf 'enabled\n' ;;
   stop) printf 'stop\n' >> "$AGENT_LOG"; [[ -e "$AGENT_STOP_FAIL" ]] && exit 1; printf 'inactive\n' > "$AGENT_STATE" ;;
   start) printf 'start\n' >> "$AGENT_LOG"; [[ -e "$AGENT_START_FAIL" ]] && exit 1; printf 'active\n' > "$AGENT_STATE" ;;
 esac
@@ -54,6 +55,7 @@ STUB
 chmod +x "$TMP/deploy_stub.sh" "$TMP/notify_stub.sh" "$TMP/systemctl_stub.sh"
 export AUTO_DEPLOY_SYSTEMCTL="$TMP/systemctl_stub.sh"
 export AGENT_STATE="$TMP/agent_state" AGENT_LOG="$TMP/agent_log"
+export AGENT_ENABLED="$TMP/agent_enabled"
 export AGENT_STOP_FAIL="$TMP/agent_stop_fail" AGENT_START_FAIL="$TMP/agent_start_fail"
 
 export AUTO_DEPLOY_HARNESS=1
@@ -496,5 +498,12 @@ out="$(run)"
 [[ "$out" == *AGENT_PAUSE_FAILED* && "$out" == *outcome=deployed* && ! -e "$TMP/state/agent-paused" ]] || fail "A35 failed stop: $out"
 rm -f "$AGENT_STOP_FAIL"; set_current "$T35b"
 pass "A35 a stopped agent stays stopped and a stuck one never blocks a deploy"
+
+# A36 an agent disabled while a deploy had it paused is not started again.
+printf 'inactive\n' > "$AGENT_STATE"; printf 'disabled\n' > "$AGENT_ENABLED"; : > "$AGENT_LOG"
+touch "$TMP/state/agent-paused"
+out="$(run)"
+[[ "$out" == *AGENT_LEFT_DISABLED* && ! -s "$AGENT_LOG" && ! -e "$TMP/state/agent-paused" ]] || fail "A36 disabled: $out"
+pass "A36 an agent disabled during a deploy stays off"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"

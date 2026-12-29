@@ -3,10 +3,9 @@ Description=Claude Code Remote Control for BinanceBot diagnosis (read-only, no c
 Wants=network-online.target
 After=network-online.target
 ConditionPathExists=/home/binancebot-agent/.local/bin/claude
-# A broken login must not restart the CLI forever on a small host. A network
-# outage does not reach this limit: the process only gives up after minutes.
-StartLimitIntervalSec=1h
-StartLimitBurst=10
+# Never give up for good: a network outage must not leave the agent off. The
+# growing restart delay below keeps a broken login cheap on a small host.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -17,6 +16,8 @@ WorkingDirectory=/home/binancebot-agent/workspace
 ExecStart=/home/binancebot-agent/.local/bin/claude remote-control --name BinanceBot-VPS --spawn same-dir --capacity 2
 Restart=always
 RestartSec=60
+RestartSteps=5
+RestartMaxDelaySec=30min
 TimeoutStopSec=20
 
 # The bot and the Guardian always win: under memory pressure the kernel kills
