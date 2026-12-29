@@ -1,0 +1,50 @@
+[Unit]
+Description=Claude Code Remote Control for BinanceBot diagnosis (read-only, no credentials)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/home/binancebot-agent/.local/bin/claude
+# A broken login must not restart the CLI forever on a small host. A network
+# outage does not reach this limit: the process only gives up after minutes.
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=binancebot-agent
+Group=binancebot-agent
+SupplementaryGroups=systemd-journal
+WorkingDirectory=/home/binancebot-agent/workspace
+ExecStart=/home/binancebot-agent/.local/bin/claude remote-control --name BinanceBot-VPS --spawn same-dir --capacity 2
+Restart=always
+RestartSec=60
+TimeoutStopSec=20
+
+# The bot and the Guardian always win: under memory pressure the kernel kills
+# this unit first, and it can never use more than its own limit.
+MemoryHigh=400M
+MemoryMax=500M
+MemorySwapMax=512M
+OOMScoreAdjust=900
+OOMPolicy=continue
+Nice=10
+CPUWeight=20
+TasksMax=200
+
+# No sudo, no credentials, no writes outside its own home. /home is hidden, so
+# the bot's worktree (.env, state) is not visible; only the history directory
+# is exposed, read-only.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/binancebot-agent
+BindReadOnlyPaths=-/home/binancebot/BinanceBot/data/history
+InaccessiblePaths=-/etc/binancebot -/var/lib/binancebot-auto-deploy
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

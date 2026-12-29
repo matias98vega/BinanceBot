@@ -90,8 +90,11 @@ timer activo.
 La validación del candidato usa unos 150 MB en la suite de tests. La
 auditoría de datos lee el histórico línea por línea y no lo carga entero en
 memoria: antes de 2026-12-03 llegaba a ~725 MB y el OOM killer la cortaba.
-El VPS tiene ~1 GB: evitá dejar procesos pesados, como una sesión de Claude
-Code, corriendo mientras se despliega.
+El VPS tiene ~1 GB: evitá dejar procesos pesados corriendo mientras se
+despliega. Si está instalado el agente de Claude Code como servicio, el
+automatizador lo detiene antes de cada intento y lo abre al terminar, con
+cualquier resultado (ver `docs/CLAUDE_AGENT.md`). Una sesión abierta a mano no
+se detiene.
 
 Los avisos usan el módulo de alertas del bot. Si las alertas de rutina están
 desactivadas o filtradas por nivel, se envían igual, directo al chat
