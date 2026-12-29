@@ -385,6 +385,30 @@ class AnalyticsEngineTests(unittest.TestCase):
 
         self.assertEqual(incremental, rebuilt)
 
+    def _close_with_saved_guardian_stop(self, trades_file):
+        """Saved stats hold an old GUARDIAN_SL close under UNKNOWN; a TP closes now."""
+        old = {'event_type': 'TRADE_CLOSE', 'trade_id': 'g1', 'symbol': 'XRPUSDT', 'side': 'SHORT', 'status': 'CLOSED',
+               'closed_at': '2026-12-10T10:00:00Z', 'exit_reason': 'GUARDIAN_SL', 'pnl_usdt': -1.0}
+        new = {**old, 'trade_id': 't2', 'closed_at': '2026-12-11T10:00:00Z', 'exit_reason': 'TP', 'pnl_usdt': 2.0}
+        self.store._append(self.trades, old)
+        stats = self._rebuild()
+        reasons = stats['by_exit_reason']
+        reasons['UNKNOWN'], reasons['SL'] = reasons['SL'], reasons['UNKNOWN']
+        analytics_engine.save_stats(stats, self.stats)
+        self.store._append(self.trades, new)
+        return analytics_engine.update_trade(
+            new, stats_file=self.stats, trades_file=trades_file, decisions_file=self.decisions,
+            snapshots_file=self.snapshots, features_file=self.features)['by_exit_reason']
+
+    def test_next_close_moves_past_guardian_stops_out_of_unknown(self):
+        reasons = self._close_with_saved_guardian_stop(self.trades)
+        self.assertEqual((1, 0, 1), tuple(reasons[k]['closed'] for k in ('SL', 'UNKNOWN', 'TP')))
+        self.assertEqual(-1.0, reasons['SL']['pnl_total'])
+
+    def test_exit_reasons_are_kept_when_the_trades_file_is_short(self):
+        reasons = self._close_with_saved_guardian_stop(os.path.join(self.tmp.name, 'missing.jsonl'))
+        self.assertEqual((0, 1, 1), tuple(reasons[k]['closed'] for k in ('SL', 'UNKNOWN', 'TP')))
+
     def test_getters_read_stats_json_only(self):
         self._seed_closed_trades()
         self._rebuild()

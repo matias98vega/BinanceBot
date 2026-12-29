@@ -948,6 +948,7 @@ def update_trade(trade, stats_file=DEFAULT_STATS_FILE, trades_file=history.DEFAU
         _update_incremental_drawdown(stats, merged_trade)
         version_events, _invalid_versions = _iter_jsonl(trades_file)
         version_trades = _merge_trade_events(version_events)
+        _recount_exit_reasons(stats, version_trades.values())
         versions = {_bot_version(item) for item in version_trades.values()} | {version_history.current_version()}
         stats['version_diagnostics'] = {
             version: _build_version_diagnostic_from_trades(list(version_trades.values()), version)
@@ -959,6 +960,25 @@ def update_trade(trade, stats_file=DEFAULT_STATS_FILE, trades_file=history.DEFAU
     except Exception as exc:
         logging.warning('analytics_engine update_trade failed: %s', exc)
         return load_stats(stats_file, True, trades_file, decisions_file, snapshots_file, features_file)
+
+
+def _recount_exit_reasons(stats, trades):
+    """Recount ``by_exit_reason`` from the merged trades (audit F-39).
+
+    Saved buckets keep the label rules of the day each trade closed. Only the
+    trades file is needed: a full rebuild would load every snapshot and
+    decision, too much for the production host. Skipped when the file covers
+    fewer closes than the saved buckets.
+    """
+    buckets = {key: _empty_bucket() for key in EXIT_REASONS}
+    closed = 0
+    for trade in trades:
+        if str(trade.get('status') or '').upper() == 'CLOSED':
+            _add_closed(buckets[_normalise_exit_reason(trade.get('exit_reason'))], trade)
+            closed += 1
+    saved = sum(bucket.get('closed', 0) for bucket in (stats.get('by_exit_reason') or {}).values())
+    if closed >= saved:
+        stats['by_exit_reason'] = buckets
 
 
 def _prepare_incremental_buckets(stats):
