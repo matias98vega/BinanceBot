@@ -1335,7 +1335,8 @@ etiqueta y la contaban en "Otros".
 
 **Corrección.** El stop ejecutado por Binance se registra como `SL`, igual que
 en el ciclo; `GUARDIAN_SL` queda solo para cierres del Guardian. Las estadísticas
-cuentan ambos como SL. No se reescribe el histórico: las filas anteriores al
+cuentan ambos como SL; los totales guardados por motivo de salida se recalculan
+desde `trades.jsonl` en el próximo cierre. No se reescribe el histórico: las filas anteriores al
 cambio conservan `GUARDIAN_SL`.
 
 ---

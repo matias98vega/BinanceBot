@@ -1,6 +1,6 @@
 # 2026-12-29 — Native stops are labelled SL
 
-- Audit F-39: when the Guardian finds that Binance already executed the native stop, the close is recorded as `SL` instead of `GUARDIAN_SL`, which now means only a software close. Statistics count both as SL (`GUARDIAN_SL` used to fall in "Otros"), including past rows; history is not rewritten. Labels only; no new `bot_version`.
+- Audit F-39: when the Guardian finds that Binance already executed the native stop, the close is recorded as `SL` instead of `GUARDIAN_SL`, which now means only a software close. Statistics count both as SL (`GUARDIAN_SL` used to fall in "Otros"), including past rows (the saved exit-reason totals are recounted from `trades.jsonl` at the next close); history is not rewritten. Labels only; no new `bot_version`.
 - F-38 confirmed in production: 41 native stops placed without errors and all 12 stop-outs found by the Guardian since the deploy were executed by Binance.
 
 # 2026-12-29 — Optional Claude Code agent service
