@@ -46,6 +46,7 @@ def _run():
         return
 
     triggered = []
+    native_stop_ids = set()  # positions the exchange stop closed, not the Guardian
     state_dirty = False  # unconfirmed close ids to persist (audit F-28)
     critical_alerts = []   # alertas que sí se notifican al usuario
 
@@ -238,6 +239,7 @@ def _run():
                                 })
                             except Exception:
                                 pass
+                        native_stop_ids.add(pos.get('id'))
                         triggered.append((pos.get('id'), sym, 'short', price, pnl))
                 elif dist_pct < 0.5:
                     # Muy cerca del SL — alerta de atención (con contexto de partial)
@@ -287,7 +289,8 @@ def _run():
                     entry_time=original_pos.get('entry_time'),
                     entry_price=original_pos.get('entry_price'),
                     exit_price=price,
-                    exit_reason='GUARDIAN_SL',
+                    # 'SL' as in the cycle when Binance executed the native stop.
+                    exit_reason='SL' if trade_id in native_stop_ids else 'GUARDIAN_SL',
                     pnl_usdt=pnl,
                 )
             except Exception:

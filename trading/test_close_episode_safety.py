@@ -102,9 +102,10 @@ class GuardianEpisodeTests(unittest.TestCase):
         import contextlib, io, json
         from unittest.mock import Mock
         saved, events = [], []
+        self.analytics = Mock()
         self.details = []
         with patch.object(sl_guardian, 'BINANCE', client), \
-             patch.object(sl_guardian, 'ANALYTICS', Mock()), \
+             patch.object(sl_guardian, 'ANALYTICS', self.analytics), \
              patch.object(sl_guardian.time, 'sleep'), \
              patch('utils.load_state', return_value=state), \
              patch('utils.save_state', side_effect=lambda s: saved.append(json.loads(json.dumps(s)))), \
@@ -138,6 +139,16 @@ class GuardianEpisodeTests(unittest.TestCase):
         self.assertIn('guardian_state_cleanup', events)
         expected = round(futures_close.short_pnl(100.0, 110.0, 1.0), 4)
         self.assertEqual(saved[-1]['total_pnl_usdt'], expected)
+        self.assertEqual(self.analytics.log_trade_close.call_args.kwargs['exit_reason'], 'SL')
+
+    def test_software_close_keeps_the_guardian_reason(self):
+        client = OfflineFuturesClient()
+        self._alerts(client, _short_state())
+        self.assertEqual(self.analytics.log_trade_close.call_args.kwargs['exit_reason'], 'GUARDIAN_SL')
+
+    def test_guardian_stops_count_as_stops_in_statistics(self):
+        import analytics_engine
+        self.assertEqual(analytics_engine._diagnostic_exit_reason('GUARDIAN_SL'), 'SL')
 
     def test_unreadable_size_with_filled_native_stop_cleans_up(self):
         # positionRisk unusable but the native stop is FILLED: no resend (review of F-15).
