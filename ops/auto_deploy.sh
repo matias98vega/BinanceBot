@@ -49,6 +49,10 @@ MIN_FREE_MB="${AUTO_DEPLOY_MIN_FREE_MB:-1024}"
 # (~516 MB per candidate validation); they are pruned like old releases.
 DEPLOY_TMP_ROOT="${AUTO_DEPLOY_TMP_ROOT:-/var/tmp}"
 KEEP_DEPLOY_TMP="${AUTO_DEPLOY_KEEP_DEPLOY_TMP:-3}"
+# Optional always-on Claude Code agent (ops/install_claude_agent.sh). It is
+# stopped while a deploy runs: the host has ~1 GB of RAM.
+AGENT_UNIT="${AUTO_DEPLOY_AGENT_UNIT:-binancebot-agent.service}"
+SYSTEMCTL="${AUTO_DEPLOY_SYSTEMCTL:-systemctl}"
 
 drain_on() {
   touch "$DRAIN_FLAG" 2>/dev/null && chmod 0644 "$DRAIN_FLAG" 2>/dev/null || say "DRAIN_FLAG_WRITE_FAILED"
@@ -72,6 +76,48 @@ drain_for_target() {
     return 0
   fi
   drain_on
+}
+
+# Stop the agent before a deploy, only if it is running. The marker survives
+# this process, so an agent stopped by a deploy that died is started again by
+# the next run, and one the operator stopped by hand stays stopped. Never
+# blocks a deploy.
+agent_pause() {
+  local state marker="${STATE_DIR}/agent-paused"
+  state="$(timeout 10 "$SYSTEMCTL" is-active "$AGENT_UNIT" 2>/dev/null || true)"
+  case "$state" in active|activating|reloading) ;; *) return 0 ;; esac
+  if ! touch "$marker" 2>/dev/null; then
+    say "AGENT_PAUSE_SKIPPED marker not writable"
+    return 0
+  fi
+  if timeout 60 "$SYSTEMCTL" stop "$AGENT_UNIT" >/dev/null 2>&1; then
+    say "AGENT_PAUSED ${AGENT_UNIT}"
+  else
+    say "AGENT_PAUSE_FAILED ${AGENT_UNIT}"
+  fi
+  return 0
+}
+
+# Start the agent again after any deploy outcome. A failed start keeps the
+# marker and is retried on the next run.
+agent_resume() {
+  local marker="${STATE_DIR}/agent-paused"
+  [[ -e "$marker" ]] || return 0
+  # Disabled or removed by the operator while it was paused: leave it off. Only
+  # a definite answer counts; an unreadable one falls through to the start.
+  case "$(timeout 10 "$SYSTEMCTL" is-enabled "$AGENT_UNIT" 2>/dev/null || true)" in
+    disabled|masked|not-found)
+      rm -f -- "$marker"
+      say "AGENT_LEFT_DISABLED ${AGENT_UNIT}"
+      return 0 ;;
+  esac
+  if timeout 30 "$SYSTEMCTL" start --no-block "$AGENT_UNIT" >/dev/null 2>&1; then
+    rm -f -- "$marker"
+    say "AGENT_RESUMED ${AGENT_UNIT}"
+  else
+    say "AGENT_RESUME_FAILED ${AGENT_UNIT}"
+  fi
+  return 0
 }
 
 say() {
@@ -494,6 +540,7 @@ main() {
     say "SKIP_ALREADY_RUNNING"
     return 0
   fi
+  agent_resume  # left stopped by a deploy that died
   flush_announcements
   prune_old_releases
   prune_deploy_temp
@@ -605,6 +652,7 @@ main() {
   # Survives this process: if the whole unit is killed (OOM), the next run
   # still books the attempt and knows whether the cutover pause had started.
   printf '%s\n' "$current" > "$inflight"
+  agent_pause
   set +e
   # The deploy runs git as root inside the bot-owned worktree; allow exactly
   # that directory via command-line-scoped config (honored for safe.directory).
@@ -665,6 +713,7 @@ main() {
         "Deploy de ${target:0:7} terminó en ${code}. No se reintenta este commit; revisar /var/log/binancebot."
       ;;
   esac
+  agent_resume
   return 0
 }
 

@@ -29,6 +29,7 @@ ln -s "$TMP/release" "$TMP/current"
 cat > "$TMP/deploy_stub.sh" <<'STUB'
 #!/usr/bin/env bash
 printf 'called\n' >> "$STUB_CALLS"
+cat "$AGENT_STATE" > "$AGENT_STATE.during" 2>/dev/null || true
 printf '%s\n' "${GIT_CONFIG_KEY_0:-}=${GIT_CONFIG_VALUE_0:-}" > "$STUB_GITCFG"
 [[ -n "${STUB_PRINT:-}" ]] && printf '%s\n' "$STUB_PRINT"
 [[ "$STUB_RESULT" == KILLED ]] && exit 137
@@ -40,7 +41,22 @@ cat > "$TMP/notify_stub.sh" <<'STUB'
 [[ -e "$NOTIFY_FAIL" ]] && exit 1
 printf '%s|%s\n' "$1" "$2" >> "$NOTIFY_LOG"
 STUB
-chmod +x "$TMP/deploy_stub.sh" "$TMP/notify_stub.sh"
+# Fake systemctl for the optional agent unit: its state is one file.
+cat > "$TMP/systemctl_stub.sh" <<'STUB'
+#!/usr/bin/env bash
+[[ "${*: -1}" == binancebot-agent.service ]] || exit 9
+case "$1" in
+  is-active) cat "$AGENT_STATE" 2>/dev/null || printf 'inactive\n'; [[ "$(cat "$AGENT_STATE" 2>/dev/null)" == active ]] ;;
+  is-enabled) cat "$AGENT_ENABLED" 2>/dev/null || printf 'enabled\n' ;;
+  stop) printf 'stop\n' >> "$AGENT_LOG"; [[ -e "$AGENT_STOP_FAIL" ]] && exit 1; printf 'inactive\n' > "$AGENT_STATE" ;;
+  start) printf 'start\n' >> "$AGENT_LOG"; [[ -e "$AGENT_START_FAIL" ]] && exit 1; printf 'active\n' > "$AGENT_STATE" ;;
+esac
+STUB
+chmod +x "$TMP/deploy_stub.sh" "$TMP/notify_stub.sh" "$TMP/systemctl_stub.sh"
+export AUTO_DEPLOY_SYSTEMCTL="$TMP/systemctl_stub.sh"
+export AGENT_STATE="$TMP/agent_state" AGENT_LOG="$TMP/agent_log"
+export AGENT_ENABLED="$TMP/agent_enabled"
+export AGENT_STOP_FAIL="$TMP/agent_stop_fail" AGENT_START_FAIL="$TMP/agent_start_fail"
 
 export AUTO_DEPLOY_HARNESS=1
 export AUTO_DEPLOY_WORKTREE="$TMP/worktree"
@@ -442,5 +458,52 @@ out="$(run)"
 [[ "$out" == *outcome=deployed* && "$(notifies 'Deploy completado')" == $((before + 1)) ]] || fail "A32 redeploy notice: $out"
 set_current "$T32"
 pass "A32 a redeploy of the same commit is announced again"
+
+# A33 a running agent is stopped during the deploy and started again whatever
+# the outcome; nothing is touched when there is nothing to deploy.
+[[ ! -e "$AGENT_LOG" ]] || fail "A33 an inactive agent must never be touched: $(cat "$AGENT_LOG")"
+printf 'active\n' > "$AGENT_STATE"
+run >/dev/null
+[[ ! -e "$AGENT_LOG" ]] || fail "A33 up to date must not touch the agent"
+for result in IMMUTABLE_RELEASE_DEPLOYED BLOCKED_PRE_CUTOVER IMMUTABLE_RELEASE_DEPLOY_ROLLED_BACK KILLED; do
+  T33="$(new_commit "agent-$result")"
+  : > "$AGENT_LOG"
+  out="$(STUB_RESULT="$result" run)"
+  [[ "$(tr '\n' ' ' < "$AGENT_LOG")" == "stop start " && "$(cat "$AGENT_STATE")" == active ]] || fail "A33 $result: $out"
+  [[ "$(cat "$AGENT_STATE.during")" == inactive && ! -e "$TMP/state/agent-paused" ]] || fail "A33 $result agent ran during deploy"
+  set_current "$T33"
+done
+pass "A33 the agent is stopped during a deploy and always started again"
+
+# A34 a deploy that died leaves the agent stopped: the next run starts it, and
+# a failed start is retried.
+printf 'inactive\n' > "$AGENT_STATE"; touch "$TMP/state/agent-paused" "$AGENT_START_FAIL"
+out="$(run)"
+[[ "$out" == *AGENT_RESUME_FAILED* && -e "$TMP/state/agent-paused" ]] || fail "A34 failed start kept: $out"
+rm -f "$AGENT_START_FAIL"
+out="$(run)"
+[[ "$out" == *AGENT_RESUMED* && "$(cat "$AGENT_STATE")" == active && ! -e "$TMP/state/agent-paused" ]] || fail "A34 resume: $out"
+pass "A34 an agent left stopped by a dead deploy is started again"
+
+# A35 an agent the operator stopped stays stopped, and a failed stop never
+# blocks the deploy.
+printf 'inactive\n' > "$AGENT_STATE"; : > "$AGENT_LOG"
+T35="$(new_commit agent-off)"
+out="$(run)"
+[[ "$out" == *outcome=deployed* && ! -s "$AGENT_LOG" ]] || fail "A35 stopped agent untouched: $out"
+set_current "$T35"
+printf 'active\n' > "$AGENT_STATE"; touch "$AGENT_STOP_FAIL"
+T35b="$(new_commit agent-stuck)"
+out="$(run)"
+[[ "$out" == *AGENT_PAUSE_FAILED* && "$out" == *outcome=deployed* && ! -e "$TMP/state/agent-paused" ]] || fail "A35 failed stop: $out"
+rm -f "$AGENT_STOP_FAIL"; set_current "$T35b"
+pass "A35 a stopped agent stays stopped and a stuck one never blocks a deploy"
+
+# A36 an agent disabled while a deploy had it paused is not started again.
+printf 'inactive\n' > "$AGENT_STATE"; printf 'disabled\n' > "$AGENT_ENABLED"; : > "$AGENT_LOG"
+touch "$TMP/state/agent-paused"
+out="$(run)"
+[[ "$out" == *AGENT_LEFT_DISABLED* && ! -s "$AGENT_LOG" && ! -e "$TMP/state/agent-paused" ]] || fail "A36 disabled: $out"
+pass "A36 an agent disabled during a deploy stays off"
 
 printf 'AUTO_DEPLOY_TESTS_PASSED=%s\n' "$PASS"
