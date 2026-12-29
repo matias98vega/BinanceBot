@@ -169,6 +169,7 @@ def _normalise_exit_reason(value):
         'STALE_EXIT': 'STALE',
         'CLOSED_TP': 'TP',
         'CLOSED_SL': 'SL',
+        'GUARDIAN_SL': 'SL',  # software stop: a stop-loss exit too
         'CLOSED_MANUAL': 'MANUAL',
     }
     value = mapping.get(value, value)

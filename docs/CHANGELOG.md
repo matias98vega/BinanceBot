@@ -1,3 +1,8 @@
+# 2026-12-29 — Native stops are labelled SL
+
+- Audit F-39: when the Guardian finds that Binance already executed the native stop, the close is recorded as `SL` instead of `GUARDIAN_SL`, which now means only a software close. Statistics count both as SL (`GUARDIAN_SL` used to fall in "Otros"), including past rows; history is not rewritten. Labels only; no new `bot_version`.
+- F-38 confirmed in production: 41 native stops placed without errors and all 12 stop-outs found by the Guardian since the deploy were executed by Binance.
+
 # 2026-12-29 — Optional Claude Code agent service
 
 - `binancebot-agent.service` (opt-in, `ops/install_claude_agent.sh`, `docs/CLAUDE_AGENT.md`) keeps `claude remote-control` open under its own user: no credentials, no sudo, read-only history, bounded memory and first in line for the OOM killer. `ops/auto_deploy.sh` stops it before each deploy and starts it again after any outcome; the next run does so if the deploy died. Ops only; no new `bot_version`. Takes effect after the operator runs both installers.

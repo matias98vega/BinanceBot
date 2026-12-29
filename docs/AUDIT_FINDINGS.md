@@ -70,6 +70,7 @@ Severidad:
 | F-36 | Baja | RESUELTO (mergeado) | El aviso de cierre preventivo por BTC se repite y llega aunque no haya posiciones que cerrar |
 | F-37 | Media | RESUELTO (mergeado) | Contabilidad: la observación queda incompleta con cualquier SHORT abierto y la conciliación de comisiones marca como dudosos trades válidos |
 | F-38 | Alta | RESUELTO (v1.18-native-algo-stops, mergeado) | Ningún SHORT tenía stop loss nativo: Binance rechaza STOP_MARKET en `/fapi/v1/order` desde 2025-12-09 |
+| F-39 | Baja | RESUELTO | Los stops ejecutados por Binance se registraban como `GUARDIAN_SL` y las estadísticas los contaban en "Otros" |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
@@ -1319,6 +1320,24 @@ La referencia se verificó con las librerías python-binance 1.0.38 y ccxt
   una posición con solo el stop nativo no se marca "sin protección" ni bloquea
   entradas.
 
+**Verificación en producción (2026-12-29).** 41 aperturas con stop nativo, sin
+errores al colocarlo ni al moverlo. Las 12 salidas por stop que encontró el
+Guardian después del deploy las había ejecutado Binance.
+
+## F-39 — Los stops de Binance se registraban como cierres del Guardian
+
+- **Severidad:** Baja · **Estado:** RESUELTO
+- **Archivos:** `sl_guardian.py`, `analytics_engine.py`.
+
+**Problema.** El Guardian registraba `GUARDIAN_SL` tanto si cerraba él como si
+encontraba el stop nativo ya ejecutado. Además, las estadísticas no conocían esa
+etiqueta y la contaban en "Otros".
+
+**Corrección.** El stop ejecutado por Binance se registra como `SL`, igual que
+en el ciclo; `GUARDIAN_SL` queda solo para cierres del Guardian. Las estadísticas
+cuentan ambos como SL. No se reescribe el histórico: las filas anteriores al
+cambio conservan `GUARDIAN_SL`.
+
 ---
 
 ## Observaciones de estrategia
@@ -1394,3 +1413,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-11 | F-37 | PR | `markPrice` derivado en la observación de capital; AMBIGUOUS solo contra trades del mismo lado, con reintento único de los anteriores |
 | 2026-12-11 | Auto-deploy | PR | Aviso de deploy completado/fallido con reintento; los commits solo de documentación no se despliegan (requiere reinstalar con sudo) |
 | 2026-12-16 | F-38 | PR | SL nativo de SHORT vía Algo Order API (`v1.18-native-algo-stops`) |
+| 2026-12-29 | F-39 | PR | Etiqueta `SL` para el stop nativo; `GUARDIAN_SL` cuenta como SL en las estadísticas |
