@@ -13,7 +13,7 @@ TRADING_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TRADING_DIR)
 VERSION_FILE = os.path.join(PROJECT_DIR, 'VERSION')
 SCHEMA_VERSION = 1
-BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.18-native-algo-stops'
+BOT_VERSION = os.environ.get('BOT_VERSION') or 'v1.19-short-only-capital'
 STRATEGY_VERSION = os.environ.get('STRATEGY_VERSION') or 'current'
 DATA_SCHEMA_VERSION = os.environ.get('DATA_SCHEMA_VERSION') or 'v1'
 VERSION_FIELDS = ('bot_version', 'strategy_version', 'data_schema_version')
@@ -508,7 +508,7 @@ VERSION_HISTORY = [
         'version': 'v1.18-native-algo-stops',
         'label': 'Native SHORT stops through the Algo Order API',
         'started_at': '2026-12-16T16:59:20Z',
-        'ended_at': None,
+        'ended_at': '2026-12-30T03:03:15Z',
         'capabilities': [
             'The SHORT native stop-loss is placed as a CONDITIONAL STOP_MARKET on /fapi/v1/algoOrder (audit F-38); the Guardian software stop stays as fallback',
             'Status, fill, cancel and trailing/breakeven replace of the stop use the algo endpoints; positions opened earlier keep the legacy path',
@@ -522,6 +522,30 @@ VERSION_HISTORY = [
         ],
         'fixes': [
             'Since 2025-12-09 every SHORT ran without a native stop: STOP_MARKET on /fapi/v1/order is rejected with -4120 and the bot fell back silently (audit F-38)',
+        ],
+        'data_policy': 'trusted_if_auditor_clean',
+        'confidence': 'medium',
+    },
+    {
+        'version': 'v1.19-short-only-capital',
+        'label': 'Capital in Futures and bearish-only SHORT entries while LONGs are paused',
+        'started_at': '2026-12-30T03:03:15Z',
+        'ended_at': None,
+        'capabilities': [
+            'While LONG entries are paused in directional mode, the rebalance target is 100% Futures in every BTC regime (operator-approved 2026-12-30, audit S-06)',
+            'While LONG entries are paused, SHORTs open only in a bearish BTC regime; the best neutral candidate is recorded as rejected',
+            'The rest of a SHORT closed right after its partial take-profit is booked as a close with its real fill (audit F-40)',
+            'New LONG entries stay paused (S-05)',
+        ],
+        'known_bugs': [],
+        'limitations': [
+            'Residual SHORT closes before this version are missing from trades.jsonl, state PnL and the capital ledger; history is not backfilled',
+            'Neutral SHORT evidence is small (6 closed trades since 2026-12-03)',
+            'Scoring, leverage and TP/SL levels are unchanged',
+        ],
+        'fixes': [
+            'Capital moved back and forth between Spot and Futures although Spot could not be used (audit S-06)',
+            'A residual SHORT closed with its partial left no base close record (audit F-40)',
         ],
         'data_policy': 'trusted_if_auditor_clean',
         'confidence': 'medium',

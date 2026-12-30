@@ -71,11 +71,13 @@ Severidad:
 | F-37 | Media | RESUELTO (mergeado) | Contabilidad: la observación queda incompleta con cualquier SHORT abierto y la conciliación de comisiones marca como dudosos trades válidos |
 | F-38 | Alta | RESUELTO (v1.18-native-algo-stops, mergeado) | Ningún SHORT tenía stop loss nativo: Binance rechaza STOP_MARKET en `/fapi/v1/order` desde 2025-12-09 |
 | F-39 | Baja | RESUELTO | Los stops ejecutados por Binance se registraban como `GUARDIAN_SL` y las estadísticas los contaban en "Otros" |
+| F-40 | Media | RESUELTO para cierres nuevos (`v1.19-short-only-capital`) | El resto de un SHORT cerrado junto con su parcial no se registraba como cierre |
 | S-01 | Estrategia | RESUELTO (aprobado; desplegado 2026-12-03, `e89374c`) | Filtro de volumen usa la vela de 1h en curso |
 | S-02 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Filtro "ATR expansión vs 7 días" casi nunca se activa |
 | S-03 | Estrategia | DESCARTADO (recomendación del agente; el operador aprobó solo S-01) | Bonus horario inalcanzable |
 | S-04 | Estrategia | RESUELTO (aprobado por el operador; desplegado 2026-12-03, `e89374c`) | `MAX_OPEN_POSITIONS = 3` no se aplica |
-| S-05 | Estrategia | RESUELTO (aprobado por el operador; mergeado, deploy pendiente) | Los LONG Spot pierden en neto: pausa de entradas LONG |
+| S-05 | Estrategia | RESUELTO (aprobado por el operador; desplegado) | Los LONG Spot pierden en neto: pausa de entradas LONG |
+| S-06 | Estrategia | RESUELTO (aprobado por el operador; `v1.19-short-only-capital`) | Con LONG pausados el rebalance seguía llevando capital a Spot y los SHORT en neutral abrían con medio capital |
 
 ---
 
@@ -1341,6 +1343,23 @@ cambio conservan `GUARDIAN_SL`.
 
 ---
 
+## F-40 — El resto de un SHORT cerrado con su parcial no se registraba
+
+- **Severidad:** Media · **Estado:** RESUELTO para cierres nuevos (`v1.19-short-only-capital`)
+- **Archivos:** `orchestration/position_lifecycle.py`, `orchestration/cycle_runner.py`.
+
+**Problema.** Tras un parcial, si lo que queda vale 3 USDT o menos, el bot lo
+cierra en el mismo ciclo. El ciclo salteaba después toda la gestión de esa
+posición: no había cierre base en `trades.jsonl`, ni PnL en el estado ni en el
+ledger, ni aviso. Caso confirmado: `short_KORUUSDT_1798413210` (2026-12-27 23:53Z).
+
+**Corrección.** Ese cierre pasa por `handle_close` con el precio y la cantidad
+reales de la orden (o el precio actual si no se puede leer) y motivo
+`PARTIAL_TP`. No cuenta como stop. Si la posición ya estaba cerrada, sigue la
+gestión normal, que la confirma y la registra. El histórico no se reescribe.
+
+---
+
 ## Observaciones de estrategia
 
 Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
@@ -1378,6 +1397,19 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
   posiciones LONG abiertas se siguen gestionando; rebalance, SHORT, scoring,
   sizing y TP/SL no cambian. Reanudar requiere una nueva `bot_version`. Versión
   `v1.15-long-entry-pause` (capability `long-entry-pause-v1`).
+- **S-06 — Capital inactivo en Spot con LONG pausados.** Desde S-05 el rebalance
+  seguía moviendo 100% a Spot en bullish y 50% en neutral. En el VPS, del
+  2026-12-27 al 2026-12-30: 80 transferencias (28 cambios de sentido en 5 minutos
+  o menos). En 48 h, 149 SHORT rechazados por tamaño mínimo (39 episodios), la
+  mayoría apenas debajo de 5 USDT; no se verificó el régimen de cada rechazo. SHORT
+  cerrados desde el 2026-12-03 21:00Z por régimen de apertura: bearish 92, +1,19 USDT,
+  PF 1,25; neutral 6, −0,27 USDT, PF 0,10 (muestra muy chica).
+  **Resuelto** (aprobado por el operador el 2026-12-30): mientras los LONG estén
+  pausados, `config.short_only_operation()` deja 100% del capital en Futures en
+  todo régimen y solo se abren SHORT con BTC bearish. El mejor candidato en
+  neutral se registra como rechazado para medir la decisión. Ambas reglas
+  terminan al reanudar los LONG. Versión `v1.19-short-only-capital`
+  (capability `short-only-capital-v1`).
 
 ## Historial de correcciones
 
@@ -1415,3 +1447,4 @@ Solo se informan. Cambiarlas es conductual y requiere nueva `bot_version`.
 | 2026-12-11 | Auto-deploy | PR | Aviso de deploy completado/fallido con reintento; los commits solo de documentación no se despliegan (requiere reinstalar con sudo) |
 | 2026-12-16 | F-38 | PR | SL nativo de SHORT vía Algo Order API (`v1.18-native-algo-stops`) |
 | 2026-12-29 | F-39 | PR | Etiqueta `SL` para el stop nativo; `GUARDIAN_SL` cuenta como SL en las estadísticas |
+| 2026-12-30 | S-06 (aprobado), F-40 | PR (v1.19) | Capital en Futures y SHORT solo con BTC bearish mientras los LONG estén pausados; el resto cerrado con el parcial se registra |
