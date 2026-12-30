@@ -33,6 +33,7 @@ import utils
 PREVENTIVE_BTC_RISE_CLOSE_SHORTS_EVENT = 'preventive_btc_rise:close_shorts'
 PREVENTIVE_BTC_FALL_CLOSE_LONGS_EVENT = 'preventive_btc_fall:close_longs'
 LONG_PAUSED_REASON = 'LONG entries paused by operator (audit S-05)'
+SHORT_REGIME_PAUSED_REASON = 'SHORT entries only in bearish BTC while LONGs are paused (audit S-06)'
 
 
 # A preventive episode ends when BTC is back inside the entry-pause band
@@ -446,6 +447,10 @@ class CycleRunner:
             else:
                 self.check_partial_short(pos, state)
                 if should_skip_lifecycle_after_residual_cleanup(pos):
+                    # The rest of the SHORT was closed with the partial: book it
+                    # like any other close (audit F-40).
+                    self.handle_close(state, pos, 'closed_residual', pos.get('residual_close_price'),
+                                      pos.get('residual_close_pnl') or 0.0, btc_ctx)
                     continue
                 action, price_close, pnl = shorts.manage_short(pos, state)
 
@@ -663,7 +668,19 @@ class CycleRunner:
             best_short, descarte_short = market.scan_shorts(btc_ctx, excluded_symbols=excl_short)
             utils.log_analysis('short', best_short, descarte_short)
 
-            if best_short:
+            if best_short and config.short_only_operation() and trend != 'bearish':
+                # Operator decision (audit S-06): keep the signal so its
+                # counterfactual can be measured, open nothing.
+                self.out(f'⏸️ SHORT solo con BTC bajista: {best_short["symbol"]} score={best_short["score"]} (no se abre)')
+                market.mark_accepted_decision_rejected('short', best_short.get('symbol'), SHORT_REGIME_PAUSED_REASON)
+                try:
+                    decision_timeline.record_signal_rejected(
+                        best_short.get('symbol'), 'SHORT', SHORT_REGIME_PAUSED_REASON,
+                        cycle_id=cycle_id, details=best_short,
+                    )
+                except Exception:
+                    pass
+            elif best_short:
                 self.out(f'🔍 Candidato SHORT: {best_short["symbol"]} score={best_short["score"]} RSI={best_short["rsi"]:.0f} reasons={best_short["reasons"]}')
                 try:
                     decision_timeline.record_signal_evaluated(

@@ -46,6 +46,24 @@ class PartialShortFlowTests(unittest.TestCase):
                    return_value={"status": "aligned"}):
             position_lifecycle.check_partial_short(pos, {"positions": [pos]}, client, Mock(), Mock())
 
+    def test_residual_outcome_marks_only_a_confirmed_cleanup(self):
+        # An 'already_closed' position keeps the normal lifecycle, which books it (F-40).
+        for status, marked in (("closed", True), ("already_closed", False)):
+            with self.subTest(status=status):
+                client, pos = self._client(), self._position()
+                client.fut_signed.side_effect = list(client.fut_signed.side_effect) + [
+                    {"executedQty": "0.02", "avgPrice": "89"}]
+                with patch("orchestration.position_lifecycle.time.sleep"), \
+                     patch("orchestration.position_lifecycle.config.NATIVE_SL_ENABLED", False), \
+                     patch("orchestration.position_lifecycle.utils.send_alert"), \
+                     patch("orchestration.position_lifecycle.futures_residuals.handle_after_partial_short",
+                           return_value={"status": status, "order_id": 13}):
+                    position_lifecycle.check_partial_short(pos, {"positions": [pos]}, client, Mock(), Mock())
+                self.assertEqual(marked, bool(pos.get("closed_by_residual_cleanup")))
+                if marked:
+                    self.assertEqual(89.0, pos["residual_close_price"])
+                    self.assertGreater(pos["residual_close_pnl"], 0)
+
     def test_amd_full_flow_preserves_remaining_and_protection_quantity(self):
         client, pos = self._client(), self._position()
         state = {"positions": [pos], "trade_count": 7}

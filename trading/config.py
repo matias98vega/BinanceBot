@@ -95,6 +95,16 @@ BTC_MOMENTUM_WINDOW_H     = 4    # ventana de tiempo para medir momentum (horas)
 DIRECTIONAL_MODE       = True   # ⚙️ SWITCH: cambiar a True para activar modo direccional
 DIRECTIONAL_NEUTRAL_BOTH = True  # en neutral, permitir ambos lados si DIRECTIONAL_MODE=True
 
+
+def short_only_operation():
+    """True while the bot can only open SHORTs (audit S-06).
+
+    With LONG entries paused, capital in Spot cannot be used: it stays in
+    Futures in every BTC regime, and SHORTs open only in a bearish one.
+    """
+    return bool(DIRECTIONAL_MODE and LONG_ENTRIES_PAUSED)
+
+
 # ── Filtros de entrada ───────────────────────────────────────────────────────
 RSI_MAX_LONG         = 65     # no entrar long si RSI > 65
 RSI_MIN_SHORT        = 42     # no entrar short si RSI < 42 (evitar entrar en sobrevendido)

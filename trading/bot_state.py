@@ -802,6 +802,11 @@ def _build_diagnostics(
     if long_paused:
         long_status = 'BLOCKED'
         long_reason = 'LONG pausado por el operador'
+    if directional and long_paused and trend not in (None, 'bearish'):
+        # SHORTs open only in a bearish regime while LONGs are paused (audit S-06)
+        short_status = 'BLOCKED'
+        short_reason = ('Mercado bullish en modo direccional' if trend == 'bullish'
+                        else 'SHORT solo con BTC bajista mientras LONG esta pausado')
 
     if status == 'paused':
         entries_allowed = False
@@ -934,6 +939,8 @@ def calculate_targets(total_authorized, btc_ctx, config_module, rebalance_module
     if isinstance(btc_ctx, dict):
         trend = btc_ctx.get('trend') or 'unknown'
 
+    if getattr(config_module, 'DIRECTIONAL_MODE', False) and getattr(config_module, 'LONG_ENTRIES_PAUSED', False):
+        return 0.0, float(total_authorized)  # same target as rebalance (audit S-06)
     if getattr(config_module, 'DIRECTIONAL_MODE', False) and trend == 'bearish':
         return 0.0, float(total_authorized)
     if getattr(config_module, 'DIRECTIONAL_MODE', False) and trend == 'bullish':
@@ -992,10 +999,6 @@ def build_bot_state(
         spot_real = _previous_nested(previous_state, 'capital', 'spot_real')
     if futures_real is None:
         futures_real = _previous_nested(previous_state, 'capital', 'futures_real')
-    if spot_target is None:
-        spot_target = _previous_nested(previous_state, 'capital', 'spot_target')
-    if futures_target is None:
-        futures_target = _previous_nested(previous_state, 'capital', 'futures_target')
     longs, shorts, spot_used, futures_used = _position_capital(state)
     futures_observability = futures_observability if isinstance(futures_observability, dict) else {}
     futures_reconciliation_summary = (
@@ -1030,7 +1033,12 @@ def build_bot_state(
             capital_note = 'Capital disponible menor al limite configurado; usando capital disponible.'
 
     if spot_target is None or futures_target is None:
+        # Recalculated every time; the saved target is only a fallback when the
+        # capital is unknown, or it would stay frozen across regime changes.
         spot_target, futures_target = calculate_targets(total_authorized, btc_ctx, config, rebalance)
+        if spot_target is None or futures_target is None:
+            spot_target = _previous_nested(previous_state, 'capital', 'spot_target')
+            futures_target = _previous_nested(previous_state, 'capital', 'futures_target')
 
     max_longs, max_shorts = compute_observable_max_positions(
         spot_target=spot_target,

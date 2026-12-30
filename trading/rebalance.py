@@ -6,6 +6,7 @@ Lógica:
   - bearish  → futures 65% / spot 35%  (más capital para shorts)
   - bullish  → spot 65% / futures 35%  (más capital para longs)
   - neutral  → spot 50% / futures 50%
+  - LONG pausados en modo direccional → futures 100% siempre (audit S-06)
 
 Filosofía de cambio de tendencia:
   Cuando el mercado cambia de dirección, NO se fuerza el rebalanceo inmediato.
@@ -873,7 +874,13 @@ def rebalance(state, btc_ctx=None):
 
     # ── Targets calculados sobre capital TOTAL ────────────────────────────────
     # Modo direccional: concentrar 100% en la wallet de la tendencia
-    if config.DIRECTIONAL_MODE and trend == 'bearish':
+    short_only = config.short_only_operation()
+    if short_only:
+        # LONG pausados: Spot no se puede usar, sin importar el régimen (audit S-06)
+        label = f'LONG pausados, BTC {trend} → 100% futures'
+        target_fut  = total_capital
+        target_spot = 0.0
+    elif config.DIRECTIONAL_MODE and trend == 'bearish':
         ratio_fut = 1.0  # 100% futures
         label = f'direccional bearish → {ratio_fut*100:.0f}% futures'
         target_fut  = total_capital * ratio_fut
@@ -948,7 +955,8 @@ def rebalance(state, btc_ctx=None):
     # ── Cambio de tendencia: rebalanceo PACIENTE ──────────────────────────────
     # Si hay posiciones de la dirección "vieja" abiertas, no forzar nada.
     # Solo transferir el capital que ya está libre, progresivamente.
-    trend_flipped = _trend_changed(state, trend)
+    # Con LONG pausados el destino no depende de la tendencia: no hay "viraje".
+    trend_flipped = _trend_changed(state, trend) and not short_only
     shorts_open = [p for p in state.get('positions', []) if p['direction'] == 'short']
     longs_open  = [p for p in state.get('positions', []) if p['direction'] == 'long']
 

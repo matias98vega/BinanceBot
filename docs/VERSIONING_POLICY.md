@@ -1,6 +1,6 @@
 # Functional versioning and capability epochs
 
-BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.18-native-algo-stops`, which places the SHORT native stop-loss through the Binance Algo Order API (LONG entries stay paused).
+BinanceBot separates trading behavior from schemas, tooling and observability. The current candidate runtime is `v1.19-short-only-capital`, which keeps the capital in Futures and opens SHORTs only in a bearish BTC regime while LONG entries stay paused.
 
 ## Taxonomy
 
@@ -63,6 +63,7 @@ Compare by opening version and report period, sample size, win rate, PnL, expect
 - v1.16: trade PnL is net of estimated fees and the LONG entry cost includes the unsellable remainder (audit F-34); each close is booked in the capital ledger (F-33).
 - v1.17: the weekly Spot dust conversion runs for real by default, skipping tracked LONG coins (F-35); a one-off script books the pre-v1.16 trading result in the ledger with operator confirmation (F-33).
 - v1.18: the SHORT native stop-loss is a CONDITIONAL STOP_MARKET on the Binance Algo Order API instead of a rejected `/fapi/v1/order` STOP_MARKET; stale reduce-only algo stops are swept (audit F-38).
+- v1.19: while LONG entries are paused, the capital stays in Futures in every regime and SHORTs open only in bearish BTC (S-06, operator-approved); a residual SHORT closed right after its partial is booked (audit F-40).
 
 Validate read-only with `.venv/bin/python trading/check_version_consistency.py [--json|--explain|--strict]`.
 
