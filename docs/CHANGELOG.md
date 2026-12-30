@@ -2,6 +2,7 @@
 
 - Operator-approved S-06: while LONG entries are paused (`config.LONG_ENTRIES_PAUSED` in directional mode), the rebalance keeps 100% of the capital in Futures in every BTC regime, and SHORTs open only in a bearish one. The best neutral SHORT candidate is recorded as rejected (`SHORT entries only in bearish BTC while LONGs are paused (audit S-06)`) so the decision can be measured. Open positions keep being managed. Both rules end when LONGs are resumed.
 - Audit F-40: when the rest of a SHORT is closed right after its partial take-profit (3 USDT or less), that close is now booked with its real fill as `PARTIAL_TP`; it used to leave no base close record. Past records are not rewritten. New `bot_version`.
+- BotState recalculates the Spot/Futures target every cycle; the saved value used to be reused forever, so Telegram could show an old target. Display only.
 
 # 2026-12-29 — Native stops are labelled SL
 

@@ -486,6 +486,20 @@ class RebalanceDiagnosticsTests(unittest.TestCase):
             self.assertEqual((12.5, 12.5), bot_state.calculate_targets(
                 25.0, {'trend': 'neutral'}, rebalance.config, rebalance))
 
+    def test_saved_bot_state_target_does_not_survive_a_change(self):
+        import bot_state
+        saved = {'capital': {'spot_target': 12.5, 'futures_target': 12.5}}
+        for limit, expected in ((1000.0, (0.0, 25.1)), (None, (12.5, 12.5))):
+            with self.subTest(limit=limit), \
+                 patch.object(bot_state, '_load_previous_bot_state', return_value=saved), \
+                 patch.object(bot_state, 'get_total_capital_limit', return_value=limit), \
+                 patch.object(rebalance.config, 'DIRECTIONAL_MODE', True), \
+                 patch.object(rebalance.config, 'LONG_ENTRIES_PAUSED', True):
+                payload = bot_state.build_bot_state(
+                    state={'positions': []}, btc_ctx={'trend': 'neutral', 'btc_price': 1, 'change_4h': 0},
+                    spot_real=0.1, futures_real=25.0)
+            self.assertEqual(expected, (payload['capital']['spot_target'], payload['capital']['futures_target']))
+
     def test_transfer_success_first_attempt(self):
         fake = FakeBinance([{'tranId': 1}])
         with patch.object(rebalance, 'BINANCE', fake), \
