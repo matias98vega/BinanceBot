@@ -802,6 +802,11 @@ def _build_diagnostics(
     if long_paused:
         long_status = 'BLOCKED'
         long_reason = 'LONG pausado por el operador'
+    if directional and long_paused and trend not in (None, 'bearish'):
+        # SHORTs open only in a bearish regime while LONGs are paused (audit S-06)
+        short_status = 'BLOCKED'
+        short_reason = ('Mercado bullish en modo direccional' if trend == 'bullish'
+                        else 'SHORT solo con BTC bajista mientras LONG esta pausado')
 
     if status == 'paused':
         entries_allowed = False
@@ -934,6 +939,8 @@ def calculate_targets(total_authorized, btc_ctx, config_module, rebalance_module
     if isinstance(btc_ctx, dict):
         trend = btc_ctx.get('trend') or 'unknown'
 
+    if getattr(config_module, 'DIRECTIONAL_MODE', False) and getattr(config_module, 'LONG_ENTRIES_PAUSED', False):
+        return 0.0, float(total_authorized)  # same target as rebalance (audit S-06)
     if getattr(config_module, 'DIRECTIONAL_MODE', False) and trend == 'bearish':
         return 0.0, float(total_authorized)
     if getattr(config_module, 'DIRECTIONAL_MODE', False) and trend == 'bullish':

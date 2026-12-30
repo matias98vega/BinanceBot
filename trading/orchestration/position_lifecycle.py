@@ -7,6 +7,7 @@ from decimal import Decimal
 import config
 import order_idempotency
 import decision_timeline
+import futures_close
 import futures_residuals
 import futures_stops
 import rebalance
@@ -261,7 +262,8 @@ def handle_close(state, pos, action, price_close, pnl, btc_ctx, binance, out_fn,
     )
     capital_now = spot_free_now + spot_in_pos_now + binance.get_total_futures()
 
-    label = {'closed_tp': 'TP ✅', 'closed_sl': 'SL 🔴', 'closed_manual': 'STALE ⏱️ (sin movimiento)'}[action]
+    label = {'closed_tp': 'TP ✅', 'closed_sl': 'SL 🔴', 'closed_manual': 'STALE ⏱️ (sin movimiento)',
+             'closed_residual': 'RESTO TRAS PARCIAL ✅'}[action]
     dir_emoji = '📈' if direction == 'long' else '📉'
     if action == 'closed_sl' and not pos.get('partial_taken'):
         msg = (
@@ -281,7 +283,8 @@ def handle_close(state, pos, action, price_close, pnl, btc_ctx, binance, out_fn,
             f'PnL: {pnl:+.4f} USDT | Acumulado: {state["total_pnl_usdt"]:+.4f} USDT'
         )
     out_fn(msg)
-    reason = {'closed_tp': 'TP', 'closed_sl': 'SL', 'closed_manual': 'STALE_EXIT'}[action]
+    reason = {'closed_tp': 'TP', 'closed_sl': 'SL', 'closed_manual': 'STALE_EXIT',
+              'closed_residual': 'PARTIAL_TP'}[action]
     utils.send_alert(utils.format_trade_close_alert(pos, price_close, reason, pnl))
     utils.log_trade(state['trade_count'], sym, direction, label, pnl, capital_now)
     safe_log_close_fn(pos, price_close, reason, pnl)
@@ -394,6 +397,16 @@ def finalize_confirmed_partial_long(pos, state, result, out_fn, analytics):
         )
     except Exception:
         pass
+
+
+def _residual_close_result(pos, result, binance, price_now):
+    """(exit price, net PnL) of the residual SHORT close, estimated without its fill."""
+    fill = futures_close.order_fill(binance, pos['symbol'], result.get('order_id'))
+    if fill and fill[1] > 0:
+        exit_price, quantity = fill
+    else:
+        exit_price, quantity = price_now, float(pos.get('quantity') or 0)
+    return exit_price, trade_pnl.short_net_pnl(pos['entry_price'], exit_price, quantity)
 
 
 def check_partial_short(pos, state, binance, out_fn, analytics):
@@ -550,8 +563,13 @@ def check_partial_short(pos, state, binance, out_fn, analytics):
                 out_fn=out_fn,
                 alert_fn=utils.send_alert,
             )
-            if residual_result.get('status') in ('closed', 'already_closed'):
+            if residual_result.get('status') == 'closed':
+                # The cycle books this close (audit F-40). 'already_closed' is
+                # left to manage_short, which confirms it and finds its fill.
                 pos['closed_by_residual_cleanup'] = True
+                exit_price, residual_pnl = _residual_close_result(pos, residual_result, binance, price)
+                pos['residual_close_price'] = exit_price
+                pos['residual_close_pnl'] = residual_pnl
         except Exception as residual_error:
             out_fn(f'⚠️ Futures residual check {sym} falló: {residual_error}')
 

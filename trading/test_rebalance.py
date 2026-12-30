@@ -423,6 +423,7 @@ class RebalanceDiagnosticsTests(unittest.TestCase):
         }
         with patch.object(rebalance, 'BINANCE', FakeRebalanceAccount()), \
              patch.object(rebalance.config, 'DIRECTIONAL_MODE', True), \
+             patch.object(rebalance.config, 'LONG_ENTRIES_PAUSED', False), \
              patch.object(rebalance.capital_manager, 'cap_transfer_amount', return_value=0.0), \
              patch.object(rebalance.decision_timeline, 'record_rebalance_event') as timeline:
             ok, message = rebalance.rebalance(state, btc_ctx={'trend': 'bullish'})
@@ -436,6 +437,54 @@ class RebalanceDiagnosticsTests(unittest.TestCase):
         self.assertEqual(saved['available_balance'], 0.0)
         self.assertEqual(saved['position_margin'], 20.42)
         self.assertTrue(any(call.args[0] == 'rebalance_blocked_margin' for call in timeline.call_args_list))
+
+    def _rebalance_with(self, trend, spot, futures, paused=True, directional=True, state=None):
+        with patch.object(rebalance, '_capital_total', return_value=(spot, futures, 0.0, futures)), \
+             patch.object(rebalance.config, 'DIRECTIONAL_MODE', directional), \
+             patch.object(rebalance.config, 'LONG_ENTRIES_PAUSED', paused), \
+             patch.object(rebalance.capital_manager, 'cap_transfer_amount', side_effect=lambda _w, _c, amount: amount), \
+             patch.object(rebalance.decision_timeline, 'record_rebalance_event'), \
+             patch.object(rebalance, '_transfer_with_recovery',
+                          side_effect=lambda _d, amount, context=None: (True, amount, {})) as transfer:
+            ok, message = rebalance.rebalance(state if state is not None else {'positions': []},
+                                              btc_ctx={'trend': trend})
+        return ok, message, transfer
+
+    def test_paused_longs_keep_capital_in_futures_in_every_regime(self):
+        for trend in ('bearish', 'neutral', 'bullish'):
+            with self.subTest(trend=trend):
+                ok, _message, transfer = self._rebalance_with(trend, 0.10, 25.6)
+                self.assertFalse(ok)
+                transfer.assert_not_called()
+
+    def test_paused_longs_bring_spot_capital_back_to_futures(self):
+        for trend in ('neutral', 'bullish'):
+            with self.subTest(trend=trend):
+                ok, message, transfer = self._rebalance_with(trend, 12.8, 12.8)
+                self.assertTrue(ok)
+                self.assertEqual('SPOT_TO_FUTURES', transfer.call_args.args[0])
+                self.assertAlmostEqual(12.7, transfer.call_args.args[1])
+                self.assertIn('LONG pausados', message)
+                self.assertNotIn('BEARISH', message)
+
+    def test_active_longs_keep_the_normal_split(self):
+        _ok, _message, transfer = self._rebalance_with('bullish', 0.0, 25.0, paused=False)
+        self.assertEqual('FUTURES_TO_SPOT', transfer.call_args.args[0])
+        _ok, _message, transfer = self._rebalance_with('neutral', 0.0, 25.0, paused=False)
+        self.assertEqual('FUTURES_TO_SPOT', transfer.call_args.args[0])
+        self.assertAlmostEqual(12.4, transfer.call_args.args[1])
+
+    def test_bot_state_targets_match_the_rebalance(self):
+        import bot_state
+        with patch.object(rebalance.config, 'DIRECTIONAL_MODE', True), \
+             patch.object(rebalance.config, 'LONG_ENTRIES_PAUSED', True):
+            for trend in ('bearish', 'neutral', 'bullish'):
+                self.assertEqual((0.0, 25.0), bot_state.calculate_targets(
+                    25.0, {'trend': trend}, rebalance.config, rebalance))
+        with patch.object(rebalance.config, 'DIRECTIONAL_MODE', True), \
+             patch.object(rebalance.config, 'LONG_ENTRIES_PAUSED', False):
+            self.assertEqual((12.5, 12.5), bot_state.calculate_targets(
+                25.0, {'trend': 'neutral'}, rebalance.config, rebalance))
 
     def test_transfer_success_first_attempt(self):
         fake = FakeBinance([{'tranId': 1}])

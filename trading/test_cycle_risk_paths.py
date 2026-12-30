@@ -39,7 +39,8 @@ def _state(**overrides):
 
 
 class _CycleHarness(unittest.TestCase):
-    def _run(self, state, btc=BTC_OK, long_candidate=None, long_paused=False):
+    def _run(self, state, btc=BTC_OK, long_candidate=None, long_paused=False, short_candidate=None,
+             partial_short=None):
         binance = Mock()
         binance.get_usdt_spot.return_value = 100.0
         binance.get_usdt_futures.return_value = 100.0
@@ -52,9 +53,9 @@ class _CycleHarness(unittest.TestCase):
             safe_log_open_fn=Mock(), safe_log_close_fn=Mock(),
             safe_log_decision_snapshot_fn=Mock(), safe_persist_bot_state_fn=Mock(),
             audit_orphans_fn=Mock(), maybe_clean_dust_fn=Mock(),
-            check_partial_long_fn=Mock(), check_partial_short_fn=Mock(), handle_close_fn=Mock(),
+            check_partial_long_fn=Mock(), check_partial_short_fn=Mock(side_effect=partial_short), handle_close_fn=Mock(),
         )
-        mocks = {}
+        mocks = {'handle_close': runner.handle_close}
         with ExitStack() as stack, tempfile.TemporaryDirectory() as tmp:
             stack.enter_context(patch.dict(os.environ, {'BINANCEBOT_DEPLOY_DRAIN_FLAG': os.path.join(tmp, 'none')}))
             stack.enter_context(patch('utils.load_state', return_value=state))
@@ -79,7 +80,12 @@ class _CycleHarness(unittest.TestCase):
                 cycle_runner.market, 'scan_longs',
                 return_value=(long_candidate, {} if long_candidate else {'MERCADO': 'offline'})))
             mocks['scan_shorts'] = stack.enter_context(patch.object(
-                cycle_runner.market, 'scan_shorts', return_value=(None, {'MERCADO': 'offline'})))
+                cycle_runner.market, 'scan_shorts',
+                return_value=(short_candidate, {} if short_candidate else {'MERCADO': 'offline'})))
+            mocks['open_short'] = stack.enter_context(patch.object(
+                cycle_runner.shorts, 'open_short', return_value=(None, 'test: not opened')))
+            mocks['manage_short'] = stack.enter_context(patch.object(
+                cycle_runner.shorts, 'manage_short', return_value=('hold', 10.0, 0.0)))
             mocks['manage_long'] = stack.enter_context(patch.object(
                 cycle_runner.longs, 'manage_long', return_value=('hold', 10.0, 0.0)))
             mocks['rebalance'] = stack.enter_context(patch.object(
@@ -202,6 +208,41 @@ class LongEntryPauseTests(_CycleHarness):
         mocks = self._run(_state(), long_candidate=dict(self.CANDIDATE), long_paused=False)
         mocks['open_long'].assert_called_once()
 
+    SHORT_CANDIDATE = {'symbol': 'UNIUSDT', 'score': 9, 'rsi': 45.0, 'reasons': ['test'], 'price': 4.5}
+
+    def test_short_opens_only_in_bearish_while_longs_are_paused(self):
+        for trend, attempts in (('neutral', 0), ('bearish', 1)):
+            with self.subTest(trend=trend):
+                mocks = self._run(_state(), btc=dict(BTC_OK, trend=trend), long_paused=True,
+                                  short_candidate=dict(self.SHORT_CANDIDATE))
+                self.assertEqual(attempts, mocks['open_short'].call_count)
+                rejected = [c for c in mocks['record_signal_rejected'].call_args_list
+                            if c.args[:3] == ('UNIUSDT', 'SHORT', cycle_runner.SHORT_REGIME_PAUSED_REASON)]
+                self.assertEqual(1 - attempts, len(rejected))
+
+    def test_neutral_short_is_attempted_when_longs_are_active(self):
+        mocks = self._run(_state(), short_candidate=dict(self.SHORT_CANDIDATE), long_paused=False)
+        mocks['open_short'].assert_called_once()
+
+    def test_open_shorts_are_managed_in_neutral(self):
+        short = {'id': 'short_UNIUSDT_1', 'symbol': 'UNIUSDT', 'direction': 'short',
+                 'entry_price': 10.0, 'quantity': 1.0, 'sl': 11.0, 'tp': 8.0}
+        mocks = self._run(_state(positions=[short]), long_paused=True)
+        mocks['manage_short'].assert_called_once()
+
+    def test_residual_closed_with_the_partial_is_booked(self):
+        short = {'id': 'short_KORUUSDT_1', 'symbol': 'KORUUSDT', 'direction': 'short',
+                 'entry_price': 6.486, 'quantity': 0.39, 'sl': 6.7, 'tp': 6.3}
+
+        def partial(pos, _state_arg):
+            pos.update(closed_by_residual_cleanup=True, residual_close_price=6.41, residual_close_pnl=0.0271)
+
+        state = _state(positions=[short])
+        mocks = self._run(state, btc=dict(BTC_OK, trend='bearish'), partial_short=partial)
+        self.assertEqual(('closed_residual', 6.41, 0.0271), mocks['handle_close'].call_args.args[2:5])
+        mocks['manage_short'].assert_not_called()
+        self.assertEqual([], state['positions'])
+
     def test_runtime_config_pauses_longs(self):
         import config
         self.assertTrue(config.LONG_ENTRIES_PAUSED)
@@ -221,10 +262,53 @@ class LongEntryPauseTests(_CycleHarness):
         self.assertEqual('LONG pausado por el operador', diag['long_entries_reason'])
         self.assertNotEqual('Esperando señal LONG', diag['next_expected_action'])
 
+    def test_bot_state_reports_shorts_blocked_outside_bearish(self):
+        self.assertEqual('BLOCKED', self._diagnostics(True, 'bullish')['short_entries_status'])
+        neutral = self._diagnostics(True, 'neutral')
+        self.assertEqual('BLOCKED', neutral['short_entries_status'])
+        self.assertIn('BTC bajista', neutral['short_entries_reason'])
+        self.assertEqual('ENABLED', self._diagnostics(True, 'bearish')['short_entries_status'])
+        self.assertEqual('ENABLED', self._diagnostics(False, 'neutral')['short_entries_status'])
+
     def test_bot_state_without_pause_is_unchanged(self):
         diag = self._diagnostics(False)
         self.assertEqual('ENABLED', diag['long_entries_status'])
         self.assertEqual('Esperando señal LONG', diag['next_expected_action'])
+
+
+class ResidualCloseBookingTests(unittest.TestCase):
+    """The rest of a SHORT closed right after its partial is a close (F-40)."""
+
+    def test_real_fill_is_used_and_price_is_the_fallback(self):
+        from orchestration import position_lifecycle
+        pos = {'symbol': 'KORUUSDT', 'entry_price': 6.486, 'quantity': 0.39}
+        client = Mock()
+        client.fut_signed.return_value = {'executedQty': '0.39', 'avgPrice': '6.41'}
+        price, pnl = position_lifecycle._residual_close_result(pos, {'order_id': 5}, client, 6.415)
+        self.assertEqual(6.41, price)
+        self.assertAlmostEqual((6.486 - 6.41) * 0.39 - (6.486 + 6.41) * 0.39 * 0.0005, pnl, places=6)
+        client.fut_signed.side_effect = RuntimeError('timeout')
+        price, pnl = position_lifecycle._residual_close_result(pos, {'order_id': 5}, client, 6.415)
+        self.assertEqual(6.415, price)
+        self.assertGreater(pnl, 0)
+
+    def test_handle_close_books_it_once_and_not_as_a_stop(self):
+        from orchestration import position_lifecycle
+        pos = {'id': 'short_KORUUSDT_1', 'symbol': 'KORUUSDT', 'direction': 'short', 'entry_price': 6.486,
+               'quantity': 0.39, 'partial_taken': True}
+        state = _state(consec_sl=1, daily_start_capital=1000.0)
+        binance, log_close = Mock(), Mock()
+        binance.get_usdt_spot.return_value = 0.0
+        binance.get_total_futures.return_value = 25.0
+        with patch.object(position_lifecycle.rebalance, 'rebalance', return_value=(False, '')), \
+             patch('utils.save_state'), patch('utils.send_alert'), patch('utils.log_trade'), \
+             patch.object(position_lifecycle.risk_bookkeeping, 'record_stop_loss') as stop, \
+             patch('decision_timeline.record_event'):
+            position_lifecycle.handle_close(state, pos, 'closed_residual', 6.41, 0.0271, dict(BTC_OK),
+                                            binance, Mock(), log_close)
+        log_close.assert_called_once_with(pos, 6.41, 'PARTIAL_TP', 0.0271)
+        stop.assert_not_called()
+        self.assertEqual(0.0271, state['total_pnl_usdt'])
 
 
 class PostCloseRebalanceTests(unittest.TestCase):
